@@ -96,8 +96,54 @@ int main()
         applyTable(pi, t, 0, 1);
         CHECK(((p[0] >> 16) & 255) == ((p[0] >> 8) & 255) && ((p[0] >> 8) & 255) == (p[0] & 255));
         // out-of-range values are limited
-        clearAdjust(ad); ad.exposure = 1000; buildTable(ad, t);
-        CHECK_INT(t.r[200], 255); CHECK(t.r[64] <= 129);
+        clearAdjust(ad); ad.exposure = 1000; buildTable(ad, t);      // limited to +2 stops
+        CHECK_INT(t.r[63], 252); CHECK_INT(t.r[64], 255);
+        clearAdjust(ad); ad.exposure = 100; buildTable(ad, t);       // +1 stop doubles
+        CHECK_INT(t.r[100], 200);
+        clearAdjust(ad); ad.exposure = -100; buildTable(ad, t);      // -1 stop halves
+        CHECK_INT(t.r[200], 100);
+        clearAdjust(ad); ad.exposure = 84; buildTable(ad, t);        // +0.84 stop = x1.79
+        CHECK(abs(t.r[100] - 179) <= 1);
+        clearAdjust(ad); ad.exposure = -250; buildTable(ad, t);      // limited to -2 stops
+        CHECK_INT(t.r[200], 50);
+        // curves: straight line when empty or only end points
+        {
+            Curve cv; clearCurve(cv);
+            u8 lut[256]; curveTable(cv, lut);
+            bool id = true; for (int i = 0; i < 256; i++) if (lut[i] != i) id = false;
+            CHECK(id);
+            // one point lifting the mid: passes through it, stays monotonic, ends fixed
+            CHECK(addCurvePoint(cv, 128, 170));
+            curveTable(cv, lut);
+            CHECK_INT(lut[128], 170); CHECK_INT(lut[0], 0); CHECK_INT(lut[255], 255);
+            bool mono = true; for (int i = 1; i < 256; i++) if (lut[i] < lut[i - 1]) mono = false;
+            CHECK(mono);
+            // S curve: darker shadows, brighter highlights, no overshoot
+            clearCurve(cv); addCurvePoint(cv, 192, 220); addCurvePoint(cv, 64, 40);
+            CHECK_INT(cv.x[0], 64);
+            curveTable(cv, lut);
+            CHECK_INT(lut[64], 40); CHECK_INT(lut[192], 220);
+            CHECK(lut[32] < 32 && lut[224] > 224);
+            mono = true; for (int i = 1; i < 256; i++) if (lut[i] < lut[i - 1]) mono = false;
+            CHECK(mono);
+            // same x replaces; moved end points; full list refuses more
+            addCurvePoint(cv, 64, 50); CHECK_INT(cv.n, 2); CHECK_INT(cv.y[0], 50);
+            clearCurve(cv); addCurvePoint(cv, 0, 30); addCurvePoint(cv, 255, 200);
+            curveTable(cv, lut); CHECK_INT(lut[0], 30); CHECK_INT(lut[255], 200);
+            CHECK(abs(lut[128] - 115) <= 1);
+            clearCurve(cv);
+            for (int i = 0; i < kCurveMaxPoints; i++) addCurvePoint(cv, i * 10 + 5, i * 10 + 5);
+            CHECK(!addCurvePoint(cv, 250, 250));
+            // inverted curve (negative) works and is monotonic down
+            clearCurve(cv); addCurvePoint(cv, 0, 255); addCurvePoint(cv, 255, 0);
+            curveTable(cv, lut); CHECK_INT(lut[0], 255); CHECK_INT(lut[255], 0); CHECK(abs(lut[100] - 155) <= 1);
+            // curve inside the table, red only
+            Adjust c2; clearAdjust(c2);
+            addCurvePoint(c2.curveR, 128, 200);
+            CHECK(!isIdentity(c2));
+            buildTable(c2, t);
+            CHECK_INT(t.r[128], 200); CHECK_INT(t.g[128], 128);
+        }
     }
 
     // vignette: centre unchanged, corner darker; works per strip

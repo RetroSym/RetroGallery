@@ -103,12 +103,89 @@ void scaleBilinear(const Image& in, int sx, int sy, int sw, int sh, Image& out)
 }
 
 // ---- colour
+// 2^(ev/100) * 256 for ev -200..200: 2^(whole stops) times 2^(frac) from a
+// 1/100-stop table (256 * 2^(k/100), k = 0..99)
+static int expGain(int ev)
+{
+    static u16 frac[100];
+    static bool ready = false;
+    if (!ready)
+    {
+        // 2^(1/100) = 1.006955550056719; build by repeated multiply in 16.16
+        u32 v = 65536;
+        for (int k = 0; k < 100; k++) { frac[k] = (u16)((v + 128) >> 8); v = (u32)(((u64)v * 65992u + 32768) >> 16); }
+        ready = true;
+    }
+    int whole = ev >= 0 ? ev / 100 : -((-ev + 99) / 100);
+    int f = ev - whole * 100;                 // 0..99
+    int g = frac[f];                          // 256..509
+    return whole >= 0 ? g << whole : g >> -whole;
+}
+
+void clearCurve(Curve& c) { c.n = 0; }
+
+bool addCurvePoint(Curve& c, int x, int y)
+{
+    x = clamp255(x);
+    y = clamp255(y);
+    int i = 0;
+    while (i < c.n && c.x[i] < x) i++;
+    if (i < c.n && c.x[i] == x) { c.y[i] = (u8)y; return true; }
+    if (c.n >= kCurveMaxPoints) return false;
+    for (int k = c.n; k > i; k--) { c.x[k] = c.x[k - 1]; c.y[k] = c.y[k - 1]; }
+    c.x[i] = (u8)x; c.y[i] = (u8)y; c.n++;
+    return true;
+}
+
+void curveTable(const Curve& cIn, u8 out[256])
+{
+    // end points 0,0 and 255,255 unless the curve moves them
+    int xs[kCurveMaxPoints + 2], ys[kCurveMaxPoints + 2], n = 0;
+    if (!cIn.n || cIn.x[0] > 0) { xs[n] = 0; ys[n] = 0; n++; }
+    for (int i = 0; i < cIn.n; i++) { xs[n] = cIn.x[i]; ys[n] = cIn.y[i]; n++; }
+    if (xs[n - 1] < 255) { xs[n] = 255; ys[n] = 255; n++; }
+    if (n == 2 && xs[0] == 0 && ys[0] == 0 && ys[1] == 255)
+    {
+        for (int i = 0; i < 256; i++) out[i] = (u8)i;
+        return;
+    }
+    // Fritsch-Carlson monotone tangents, in fixed point (1/4096)
+    int d[kCurveMaxPoints + 2], m[kCurveMaxPoints + 2];
+    for (int i = 0; i + 1 < n; i++) d[i] = (ys[i + 1] - ys[i]) * 4096 / (xs[i + 1] - xs[i]);
+    m[0] = d[0]; m[n - 1] = d[n - 2];
+    for (int i = 1; i + 1 < n; i++)
+    {
+        if ((d[i - 1] > 0 && d[i] > 0) || (d[i - 1] < 0 && d[i] < 0))
+        {
+            // harmonic mean keeps the curve from overshooting
+            i64 a = d[i - 1], b = d[i];
+            m[i] = (int)(2 * a * b / (a + b));
+        }
+        else m[i] = 0;
+    }
+    for (int s = 0; s + 1 < n; s++)
+    {
+        int x0 = xs[s], x1 = xs[s + 1], h = x1 - x0;
+        for (int x = x0; x <= x1; x++)
+        {
+            // Hermite basis with t = (x-x0)/h in 1/4096
+            i64 t = (i64)(x - x0) * 4096 / h, t2 = t * t / 4096, t3 = t2 * t / 4096;
+            i64 h00 = 2 * t3 - 3 * t2 + 4096, h10 = t3 - 2 * t2 + t, h01 = -2 * t3 + 3 * t2, h11 = t3 - t2;
+            i64 v = (h00 * ys[s] * 4096 + h10 * h * m[s] + h01 * ys[s + 1] * 4096 + h11 * h * m[s + 1]) / (4096 * 4096);
+            out[x] = (u8)clamp255((int)v);
+        }
+    }
+    for (int x = 0; x < xs[0]; x++) out[x] = (u8)ys[0];
+    for (int x = xs[n - 1] + 1; x < 256; x++) out[x] = (u8)ys[n - 1];
+}
+
 void clearAdjust(Adjust& a) { memset(&a, 0, sizeof a); }
 
 bool isIdentity(const Adjust& a)
 {
-    Adjust z; clearAdjust(z);
-    return memcmp(&a, &z, sizeof a) == 0;
+    return !a.brightness && !a.contrast && !a.saturation && !a.warmth && !a.tint && !a.exposure &&
+           !a.highlights && !a.shadows && !a.vibrance && !a.vignette && !a.sharpen &&
+           !a.curveRgb.n && !a.curveR.n && !a.curveG.n && !a.curveB.n;
 }
 
 static int lim(int v) { return v < -100 ? -100 : (v > 100 ? 100 : v); }
@@ -117,10 +194,14 @@ void buildTable(const Adjust& aIn, ColorTable& t)
 {
     Adjust a = aIn;
     a.brightness = lim(a.brightness); a.contrast = lim(a.contrast); a.saturation = lim(a.saturation);
-    a.warmth = lim(a.warmth); a.tint = lim(a.tint); a.exposure = lim(a.exposure);
+    a.warmth = lim(a.warmth); a.tint = lim(a.tint);
     a.highlights = lim(a.highlights); a.shadows = lim(a.shadows); a.vibrance = lim(a.vibrance);
-    // exposure: gain up to x2 / x0.5 (in 1/256)
-    int gain = 256 + (a.exposure >= 0 ? a.exposure * 256 / 100 : a.exposure * 128 / 100);
+    u8 cm[256], cr[256], cg[256], cb[256];
+    curveTable(a.curveRgb, cm); curveTable(a.curveR, cr); curveTable(a.curveG, cg); curveTable(a.curveB, cb);
+    // exposure in 1/100 stop: gain = 2^(ev) in 1/256, built from a table of
+    // 2^(k/100) so no floating point is needed on the phone
+    int ev = a.exposure < -200 ? -200 : (a.exposure > 200 ? 200 : a.exposure);
+    int gain = expGain(ev);
     // contrast around mid grey: factor 0.25..2 (in 1/256)
     int cf = a.contrast >= 0 ? 256 + a.contrast * 256 / 100 : 256 + a.contrast * 192 / 100;
     int boost = a.brightness * 64 / 100;    // +-64 levels
@@ -144,7 +225,7 @@ void buildTable(const Adjust& aIn, ColorTable& t)
         // warmth: red up / blue down; tint: green down (magenta) / up
         r += a.warmth * 20 / 100; b -= a.warmth * 20 / 100;
         g += a.tint * 16 / 100;
-        t.r[i] = (u8)clamp255(r); t.g[i] = (u8)clamp255(g); t.b[i] = (u8)clamp255(b);
+        t.r[i] = cr[cm[clamp255(r)]]; t.g[i] = cg[cm[clamp255(g)]]; t.b[i] = cb[cm[clamp255(b)]];
     }
     t.sat = 256 + a.saturation * 256 / 100;   // 0 .. 512
     t.vib = a.vibrance;

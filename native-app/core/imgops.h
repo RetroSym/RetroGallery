@@ -26,11 +26,23 @@ bool clampRect(int w, int h, int& x, int& y, int& cw, int& ch);
 void scaleBilinear(const Image& in, int sx, int sy, int sw, int sh, Image& out);
 
 // colour --------------------------------------------------------------
-// all values -100..100, 0 = unchanged
+// tone curve: up to 16 points (x ascending, 0..255), smooth through them
+enum { kCurveMaxPoints = 16 };
+struct Curve
+{
+    int n;                       // 0 = straight line
+    u8 x[kCurveMaxPoints], y[kCurveMaxPoints];
+};
+void clearCurve(Curve& c);
+bool addCurvePoint(Curve& c, int x, int y);   // keeps x sorted; replaces same x
+void curveTable(const Curve& c, u8 out[256]); // monotone cubic, no overshoot
+
+// all values -100..100, 0 = unchanged; exposure is in 1/100 stop (-200..200)
 struct Adjust
 {
     int brightness, contrast, saturation, warmth, tint, exposure;
     int highlights, shadows, vibrance, vignette, sharpen;
+    Curve curveRgb, curveR, curveG, curveB;
 };
 void clearAdjust(Adjust& a);
 bool isIdentity(const Adjust& a);
