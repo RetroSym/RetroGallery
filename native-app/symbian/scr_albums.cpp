@@ -156,7 +156,7 @@ void CAlbumsScreen::Open(TInt aWhat)
     {
     CGalScreen* s = NULL;
     TInt err = KErrNone;
-    if (aWhat == ERowTrash) TRAP(err, s = NewTrashScreenL(iView));
+    if (aWhat == ERowTrash) { TRAP(err, s = NewTrashScreenL(iView)); }
     else
         {
         TInt album = aWhat == ERowVideos ? KAlbumVideos : aWhat == ERowFav ? KAlbumFavourites :

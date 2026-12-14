@@ -217,8 +217,8 @@ void CTrashScreen::SheetChosen(TInt aSheet, TInt aOption)
     CGalView& v = iView;
     TInt n = 0;
     TInt err = KErrNone;
-    if (aSheet == ESheetRecover) TRAP(err, n = v.Gal().RestoreL(idx.data(), idx.size()));
-    else TRAP(err, n = v.Gal().PurgeL(idx.data(), idx.size()));
+    if (aSheet == ESheetRecover) { TRAP(err, n = v.Gal().RestoreL(idx.data(), idx.size())); }
+    else { TRAP(err, n = v.Gal().PurgeL(idx.data(), idx.size())); }
     TBuf<48> t;
     t.AppendNum(n);
     t.Append(aSheet == ESheetRecover ? _L(" recovered") : _L(" deleted for good"));
