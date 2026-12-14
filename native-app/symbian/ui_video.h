@@ -1,8 +1,12 @@
 // ui_video: the video screen. A full-screen window-owning control above the main view,
 // with CVideoPlayerUtility (MMF, mediaclientvideo.lib) drawing into its window.
-//   portrait  (360x640): the video in the top 16:9 band, title, seek bar and buttons below.
-//   landscape (640x360): the video fills the screen; a tap shows the top and bottom bars
-//                        for 4 s (the video is clipped so the bars are not drawn over).
+// Laid out like the phone's own Video player: the video fills the screen (landscape
+// videos turn the screen to landscape by themselves), and a tap shows the controls
+// for 3 s: title on top, the seek bar with times and the buttons at the bottom.
+// Double tap switches between the whole picture (fit) and filling the screen (zoom).
+// The video is clipped to the band between the bars while they show (the player
+// draws straight to the screen, so nothing can be painted over it). The bars are
+// drawn with the app's painter into an offscreen bitmap: smooth shapes and icons.
 // The model (CRealModel) owns the job: it fetches the MP4 (CVideoFetch), shows progress
 // here, then calls OpenL. Volume and media keys come from CPlayer's RemCon target
 // (CPlayer::SetKeyTarget), re-registered by the model each time a video starts.
@@ -12,6 +16,9 @@
 #include <coecntrl.h>
 #include <videoplayer.h>
 #include "volkeys.h"
+
+class CUiCanvas;
+class CUiFonts;
 
 class MVideoScreenObserver
 {
@@ -61,7 +68,7 @@ public:
     void MediaKey(TInt aCmd);
 private:
     enum TState { EIdle = 0, EFetching, EOpening, EReady, EPlaying, EPaused, EEnded, EFailed };
-    enum TButton { EBtnNone = -1, EBtnBack = 0, EBtnPlay, EBtnNext, EBtnRotate, EBtnMenu, EBtnCount };
+    enum TButton { EBtnNone = -1, EBtnBack = 0, EBtnPlay, EBtnNext, EBtnRotate, EBtnMenu, EBtnMute, EBtnAspect, EBtnCount };
     CVideoScreen(MVideoScreenObserver& aObs);
     void ConstructL();
     // CCoeControl
@@ -89,8 +96,10 @@ private:
     void Fail(TInt aErr, const TDesC& aText);
     static TInt TickCb(TAny* aSelf);
     void Tick();
-    void DrawButton(CWindowGc& aGc, TInt aBtn) const;
-    void DrawSeek(CWindowGc& aGc) const;
+    void PaintControls(TBool aVideo) const;     // into iCanvas
+    TBool Video() const;
+    void ApplyVolume();
+    void EnsureCanvasL();
     static void Time(TInt aMs, TDes& aOut);
     TInt TotalMs() const { return iTotalMs > 0 ? iTotalMs : iBaseMs + iDurMs; }
 
@@ -100,6 +109,13 @@ private:
     TState iState;
     TBool iShown;
     TBool iLandscape;
+    TBool iUserTurned;                          // the rotate button was used: no auto-turn
+    TBool iFill;                                // zoom to fill the screen (else fit)
+    TBool iMuted;
+    TInt iVolTicks;                             // volume shown in the top bar
+    TInt64 iLastTapUs;                          // for double tap
+    CUiCanvas* iCanvas;                         // controls are painted here, then blitted
+    CUiFonts* iFonts;
     TBool iBars;                                // landscape: bars shown
     TInt iBarsTicks;                            // ticks left before they hide
     TFileName iPath;

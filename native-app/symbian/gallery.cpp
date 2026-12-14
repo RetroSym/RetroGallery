@@ -10,6 +10,7 @@ _LIT(KIndexFile, "library.idx");
 _LIT(KFlagsFile, "flags.bin");
 _LIT(KTrashFile, "trash.idx");
 _LIT(KSettingsFile, "settings.txt");
+_LIT(KAlbumsFile, "albums.txt");
 _LIT(KEditsDir, "edits\\");
 _LIT(KTrashSub, "\\Data\\RetroGallery\\Trash\\");
 _LIT8(KFlagsMagic, "GFLG");
@@ -36,6 +37,7 @@ CGallery::CGallery(RFs& aFs) : iFs(aFs)
 void CGallery::ConstructL()
     {
     iLib = new (ELeave) Library;
+    iLib->setAlbumPrefs(&iPrefs);
     // data folder on the mass memory when there is one
     TDriveInfo di;
     if (iFs.Drive(di, EDriveE) == KErrNone && di.iType != EMediaNotPresent)
@@ -102,7 +104,9 @@ TInt CGallery::WriteFile(const TDesC& aPath, const u8* aData, TInt aLen)
 void CGallery::StartL()
     {
     LoadSettingsL();
-    TRAPD(err, LoadIndexL());
+    TRAPD(err, LoadPrefsL());
+    iLib->applyPrefs();
+    TRAP(err, LoadIndexL());
     if (err != KErrNone) UiLog(_L("gallery: no saved index (%d)"), err);
     TRAP(err, LoadFlagsL());
     TRAP(err, LoadTrashL());
@@ -277,6 +281,33 @@ TInt CGallery::Find(const TDesC& aPath) const
     return iLib->find(WPtr(aPath), slash + 1, WPtr(aPath) + slash + 1, aPath.Length() - slash - 1);
     }
 
+// ------------------------------------------------------------------ album prefs
+void CGallery::LoadPrefsL()
+    {
+    TFileName p(iDataDir);
+    p.Append(KAlbumsFile);
+    Vec<u8> b;
+    ReadFileL(p, b);
+    iPrefs.load(b.data(), b.size());
+    }
+
+void CGallery::SavePrefs()
+    {
+    Vec<u8> b;
+    if (!iPrefs.save(b)) return;
+    TFileName p(iDataDir);
+    p.Append(KAlbumsFile);
+    WriteFile(p, b.data(), b.size());
+    }
+
+void CGallery::PrefsChanged()
+    {
+    iLib->applyPrefs();
+    if (iNew) iNew->applyPrefs();
+    SavePrefs();
+    Notify(EGalLibrary);
+    }
+
 // ------------------------------------------------------------------ scanning
 void CGallery::Rescan()
     {
@@ -286,6 +317,7 @@ void CGallery::Rescan()
     iDirs.ResetAndDestroy();
     iNew = new Library;
     if (!iNew) return;
+    iNew->setAlbumPrefs(&iPrefs);
     iFound = 0;
     iUtcOffsetUs = UtcOffsetUs();
     // roots: C:\Data\ and every other local drive's root (not Z:, ROM, RAM)

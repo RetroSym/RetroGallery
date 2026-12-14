@@ -41,6 +41,8 @@ enum TUiIcon
     EIcRestore, EIcSlideshow, EIcFolder, EIcCamera, EIcFlip, EIcExport
     };
 
+namespace gl { class AaPath; }
+
 // Fonts by (pixel size, bold), fetched once from a bitmap device.
 class CUiFonts : public CBase
     {
@@ -63,6 +65,15 @@ class TUiPainter
 public:
     TUiPainter(CFbsBitGc& aGc, CUiFonts& aFonts, TInt aW);
     TInt U(TInt v) const { return v * iW / 360; }
+    // The bitmap the gc draws into (EColor16MU): round shapes, lines and icons
+    // are then drawn with smooth (anti-aliased) edges. Without it they fall
+    // back to the gc's hard-edged shapes.
+    void SetTarget(CFbsBitmap* aBmp) { iTarget = aBmp; }
+    // origin and clipping for both the gc and the smooth shapes (use these,
+    // not the gc's own, so the two agree); the clip is in logical coordinates
+    void SetOrigin(const TPoint& aOrigin);
+    void SetClip(const TRect& aRect);
+    void NoClip();
     void Rect(TInt x1, TInt y1, TInt x2, TInt y2, TUint32 aCol);
     void RRect(TInt x1, TInt y1, TInt x2, TInt y2, TInt r, TUint32 aCol);
     void Frame(TInt x1, TInt y1, TInt x2, TInt y2, TUint32 aCol);
@@ -86,9 +97,17 @@ private:
     void IconPoly(const TInt* aPm, TInt aN, TInt cx, TInt cy, TInt h, TUint32 aCol, TInt aDir);
     void IconLines(const TInt* aPm, TInt aN, TInt cx, TInt cy, TInt h, TUint32 aCol, TInt aW, TInt aDir);
     void IconRect(TInt x1, TInt y1, TInt x2, TInt y2, TInt cx, TInt cy, TInt h, TUint32 aCol);
+    // smooth shapes in 1/256 pixel
+    TBool Fill(gl::AaPath& aPath, TUint32 aCol);
+    TBool PolyF(const TInt* aXy, TInt aN, TUint32 aCol);
+    TBool LinesF(const TInt* aXy, TInt aN, TUint32 aCol, TInt aW256);
     CFbsBitGc& iGc;
     CUiFonts& iFonts;
     TInt iW;
+    CFbsBitmap* iTarget;
+    TPoint iOrigin;
+    TRect iClip;            // device coordinates
+    TBool iClipOn;
     };
 
 // An offscreen bitmap with its device and gc.

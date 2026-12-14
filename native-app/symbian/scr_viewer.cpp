@@ -91,6 +91,7 @@ private:
     TAnim iBarsAnim;
     TBool iBars;
     TInt iInfoY;               // 0 = closed, >0 = height shown
+    TRect iExifBtn;            // "Show all EXIF" in the details panel, as last drawn
     TAnim iInfoAnim;
     TInt iInfoFrom, iInfoTo;
     // fling while zoomed
@@ -344,7 +345,10 @@ CFbsBitmap* CViewerScreen::FitBitmap(TInt aItem, TRect& aDest)
     // cached copy?
     TInt slot = -1;
     for (TInt i = 0; i < 3; i++) if (iFitItem[i] == aItem) slot = i;
-    if (slot >= 0 && iFit[slot] && iFitLevel[slot] == level && iFit[slot]->SizeInPixels() == TSize(w, h))
+    // a screen copy made from level 2 is as sharp as one from the deep-zoom detail
+    // (and that one is huge and slow to shrink), so keep it after zooming back out
+    if (slot >= 0 && iFit[slot] && iFit[slot]->SizeInPixels() == TSize(w, h)
+        && (iFitLevel[slot] == level || (iFitLevel[slot] >= 2 && level >= 2)))
         return iFit[slot];
     // pictures smaller than the screen are drawn as they are
     TSize ss = src->SizeInPixels();
@@ -579,14 +583,14 @@ void CViewerScreen::DrawStrip(TUiPainter& aP, TInt aY)
     TInt cx = v.W() / 2;
     TInt y = aY + v.U(4);
     // current
-    v.DrawThumb(aP, Cur(), cx - big / 2, y, big, h, EFalse);
+    v.DrawThumb(aP, Cur(), cx - big / 2, y, big, h, EFalse, ETrue);
     // left and right
     for (TInt k = 1; k < 12; k++)
         {
         TInt xl = cx - big / 2 - v.U(2) - k * (cw + v.U(2));
         TInt xr = cx + big / 2 + v.U(2) + (k - 1) * (cw + v.U(2));
-        if (xl + cw > 0 && Item(iPos - k) >= 0) v.DrawThumb(aP, Item(iPos - k), xl, y, cw, h, EFalse);
-        if (xr < v.W() && Item(iPos + k) >= 0) v.DrawThumb(aP, Item(iPos + k), xr, y, cw, h, EFalse);
+        if (xl + cw > 0 && Item(iPos - k) >= 0) v.DrawThumb(aP, Item(iPos - k), xl, y, cw, h, EFalse, ETrue);
+        if (xr < v.W() && Item(iPos + k) >= 0) v.DrawThumb(aP, Item(iPos + k), xr, y, cw, h, EFalse, ETrue);
         }
     }
 
@@ -646,6 +650,18 @@ void CViewerScreen::DrawInfo(TUiPainter& aP, TInt aY)
     TRAP_IGNORE(tm.FormatL(d, _L("%E, %F%D %N %Y  %F%H:%T")));
     aP.TextFit(v.U(16), y, d, KUiFg, v.U(17), v.W() - v.U(32), ETrue);
     y += v.U(30);
+    iExifBtn = TRect();
+    if (m.kind != kVideo)
+        {
+        // the full EXIF list: at the top, so the bottom bar never covers it
+        TInt bh = v.U(40);
+        iExifBtn = TRect(v.U(16), y, v.W() - v.U(16), y + bh);
+        aP.RRect(iExifBtn.iTl.iX, y, iExifBtn.iBr.iX, y + bh, v.U(10), iBarPressed == 20 ? 0x48484A : 0x2C2C2E);
+        aP.Icon(EIcInfo, v.U(36), y + bh / 2, v.U(18), KUiAcc);
+        aP.Text(v.U(56), y + (bh - v.U(16)) / 2, _L("Show all EXIF"), KUiAcc, v.U(16));
+        aP.Icon(EIcNext, v.W() - v.U(34), y + bh / 2, v.U(12), KUiDim);
+        y += bh + v.U(12);
+        }
     TBuf<128> name;
     name.Copy(TPtrC((const TText*)lib.name(cur), wlen(lib.name(cur))).Left(128));
     Line(aP, v, y, _L("Name"), name);
@@ -732,16 +748,6 @@ void CViewerScreen::DrawInfo(TUiPainter& aP, TInt aY)
         s.Append(_L(", "));
         s.AppendNum((TReal)iJi.lonE6 / 1000000.0, rf);
         Line(aP, v, y, _L("Location"), s);
-        }
-    if (m.kind != kVideo)
-        {
-        // the full EXIF list
-        y += v.U(6);
-        TInt bh = v.U(44);
-        if (iBarPressed == 20) aP.RRect(v.U(16), y, v.W() - v.U(16), y + bh, v.U(10), KUiCard2);
-        else aP.RRect(v.U(16), y, v.W() - v.U(16), y + bh, v.U(10), 0x242426);
-        aP.Text(v.U(32), y + (bh - v.U(16)) / 2, _L("Show all EXIF"), KUiAcc, v.U(16));
-        aP.Icon(EIcNext, v.W() - v.U(34), y + bh / 2, v.U(12), KUiDim);
         }
     }
 
@@ -909,6 +915,8 @@ void CViewerScreen::Touch(TInt aFinger, TInt aType, const TPoint& aPt, TInt64 aT
         velAdd(iVelX, aPt.iX, aT);
         velAdd(iVelY, aPt.iY, aT);
         if (iSwipeAnim.On() || iZoomAnim.On() || iPullAnim.On()) { iMode = 7; break; }   // let it finish
+        if (iInfoY > 0 && !iExifBtn.IsEmpty() && iExifBtn.Contains(aPt) && !IsVideo(Cur()))
+            { iBarPressed = 20; v.Redraw(); break; }
         TInt barsH = iBars && !iSlideshow ? 1 : 0;
         if (barsH)
             {
@@ -919,7 +927,6 @@ void CViewerScreen::Touch(TInt aFinger, TInt aType, const TPoint& aPt, TInt64 aT
         if (iInfoY > 0 && aPt.iY >= v.H() - iInfoY)
             {
             iMode = 6;
-            // "Show all EXIF" button: near the bottom of the panel
             break;
             }
         }
@@ -995,6 +1002,18 @@ void CViewerScreen::Touch(TInt aFinger, TInt aType, const TPoint& aPt, TInt64 aT
             {
             TInt b = iBarPressed;
             iBarPressed = -1;
+            if (b == 20)
+                {
+                v.Redraw();
+                if (iExifBtn.Contains(aPt) && iInfoY > 0 && !IsVideo(Cur()))
+                    {
+                    CGalScreen* s = NULL;
+                    TRAPD(err, s = NewExifScreenL(v, Cur()));
+                    if (err == KErrNone && s) v.Push(s);
+                    else v.Toast(_L("Could not read this photo's EXIF"));
+                    }
+                break;
+                }
             if (b == 0 && aPt.iY < TopH() && aPt.iX < v.U(60)) { v.Pop(ETransFade); return; }
             if (b == 1 && aPt.iY < TopH() && aPt.iX > v.W() - v.U(60)) { MoreSheet(); break; }
             if (b >= 10 && aPt.iY >= v.H() - BottomH() && 10 + aPt.iX * 5 / v.W() == b) Action(b - 10);
@@ -1004,17 +1023,7 @@ void CViewerScreen::Touch(TInt aFinger, TInt aType, const TPoint& aPt, TInt64 aT
         if (!iMoved)
             {
             if (iMode == 5) { TInt p = StripPos(aPt.iX); if (p != iPos) GoTo(p); break; }
-            if (iMode == 6)
-                {
-                // a tap on "Show all EXIF" (the last row of the panel)
-                if (aPt.iY > v.H() - v.U(80) && !IsVideo(Cur()))
-                    {
-                    CGalScreen* s = NULL;
-                    TRAPD(err, s = NewExifScreenL(v, Cur()));
-                    if (err == KErrNone) v.Push(s);
-                    }
-                break;
-                }
+            if (iMode == 6) break;          // a tap on the panel itself
             // tap or double tap
             if (iLastTapT && aT - iLastTapT < 300000 && Abs(aPt.iX - iLastTapPt.iX) < v.U(40)
                 && Abs(aPt.iY - iLastTapPt.iY) < v.U(40) && !IsVideo(Cur()) && iInfoY <= 0)

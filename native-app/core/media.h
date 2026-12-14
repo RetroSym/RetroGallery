@@ -43,6 +43,34 @@ int wcmpNoCase(const wch* a, int aLen, const wch* b, int bLen);
 // media kind from a file name's extension, -1 = not media
 int kindFromName(const wch* aName, int aLen);
 
+// ---- which albums show (Settings > Albums). An album's own choice wins; then
+// "show only the albums I pick" hides every other one; then "hide music covers
+// and caches" hides albums that look like them (junkFolder). Albums are known by
+// their display name, as the Albums screen groups them.
+class AlbumPrefs
+{
+public:
+    AlbumPrefs() : hideJunk(true), onlyPicked(false) {}
+    bool hideJunk;
+    bool onlyPicked;
+    int choice(const wch* aName, int aLen) const;            // 1 show, 0 hide, -1 none
+    bool setChoice(const wch* aName, int aLen, int aChoice);  // -1 forgets it
+    void clearChoices() { m_e.clear(); m_pool.clear(); }
+    int choices() const { return m_e.size(); }
+    bool shows(const wch* aName, int aLen, bool aJunk) const;
+    bool save(Vec<u8>& aOut) const;        // small UTF-8 text file
+    bool load(const u8* aData, u32 aLen);  // false (and defaults) when unreadable
+private:
+    struct Entry { u32 off; int len; int choice; };
+    Vec<Entry> m_e;
+    Vec<wch> m_pool;
+};
+// a folder path that holds music covers, app caches or other non-photos
+// ("E:\Music\Artist\Album\", "...\Cache\", "...\thumbnails\")
+bool junkFolder(const wch* aPath, int aLen);
+// a picture file a music player or PC left there ("Folder.jpg", "AlbumArt_..._Large.jpg")
+bool junkFileName(const wch* aName, int aLen);
+
 class Library
 {
 public:
@@ -88,6 +116,19 @@ public:
     const wch* albumName(int a) const { return m_pool.data() + m_albumNames[a]; }
     int albumOf(int aItem) const { return m_albumOf[m_items[aItem].folder]; }
     void buildAlbums();
+    // album visibility: the prefs are kept by the caller and must outlive the Library;
+    // applied by every buildAlbums(), and again by applyPrefs() after a change
+    void setAlbumPrefs(const AlbumPrefs* aPrefs) { m_prefs = aPrefs; applyPrefs(); }
+    void applyPrefs();
+    bool albumJunk(int a) const { return a >= 0 && a < m_albumJunk.size() && m_albumJunk[a]; }
+    bool albumShown(int a) const { return !(a >= 0 && a < m_albumHide.size() && m_albumHide[a]); }
+    // in the views: not hidden by the user, not in a hidden album, not a cover file
+    bool shown(int i) const
+    {
+        return !(m_items[i].flags & kFlagHidden) && !(i < m_itemHide.size() && m_itemHide[i]);
+    }
+    // every album with its count, hidden ones too (for Settings), by name
+    void allAlbums(Vec<Album>& aOut) const;
 
     // index file
     bool save(Vec<u8>& aOut) const;
@@ -102,6 +143,10 @@ private:
     Vec<int> m_hash;             // open addressing, item index + 1 (0 = empty)
     Vec<int> m_albumOf;          // per folder
     Vec<u32> m_albumNames;       // pool offsets
+    const AlbumPrefs* m_prefs;   // not owned
+    Vec<u8> m_albumJunk;         // per album: every folder looks like music / cache
+    Vec<u8> m_albumHide;         // per album: hidden by the prefs
+    Vec<u8> m_itemHide;          // per item: in a hidden album, or a cover file
 };
 
 // ---- grid layout of a view list into dated sections

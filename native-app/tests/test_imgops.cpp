@@ -281,5 +281,60 @@ int main()
         pasteRecipe(r, tgt);
         CHECK_INT(tgt.adj.exposure, 84); CHECK_INT(tgt.cropY, 1234); CHECK_INT(tgt.cropX, 0);
     }
+    // 16-bit (565) pictures: orientation matches the 32-bit path, scaling matches too
+    {
+        const int W5 = 5, H5 = 3;
+        u32 a32[W5 * H5];
+        u16 a16[W5 * H5];
+        for (int i = 0; i < W5 * H5; i++) { a32[i] = (u32)(i * 7 + 1); a16[i] = (u16)(i * 7 + 1); }
+        for (int o = 1; o <= 8; o++)
+        {
+            int deg = 0;
+            bool mir = false;
+            orientationOps(o, deg, mir);
+            bool sw = deg == 90 || deg == 270;
+            u32 m32[W5 * H5], r32[W5 * H5];
+            for (int i = 0; i < W5 * H5; i++) m32[i] = a32[i];
+            Image in32 = { m32, W5, H5, W5 };
+            if (mir) flipH(in32);
+            Image out32 = { r32, sw ? H5 : W5, sw ? W5 : H5, sw ? H5 : W5 };
+            if (deg) rotate(in32, out32, deg);
+            else for (int i = 0; i < W5 * H5; i++) r32[i] = m32[i];
+            u16 r16[W5 * H5];
+            Image565 i16 = { a16, W5, H5, W5 };
+            Image565 o16 = { r16, out32.w, out32.h, out32.w };
+            orient565(i16, o16, o);
+            int bad = 0;
+            for (int i = 0; i < W5 * H5; i++) if (r16[i] != (u16)r32[i]) bad++;
+            CHECK_INT(bad, 0);
+        }
+        // scaling: same result as the 32-bit scaler on the expanded picture
+        u16 g16[8 * 6];
+        u32 g32[8 * 6];
+        for (int i = 0; i < 48; i++)
+        {
+            u16 v = (u16)(((i * 3) & 31) << 11 | ((i * 5) & 63) << 5 | ((i * 7) & 31));
+            g16[i] = v;
+            u32 r = (v >> 11) & 31, g = (v >> 5) & 63, b = v & 31;
+            g32[i] = ((r << 3 | r >> 2) << 16) | ((g << 2 | g >> 4) << 8) | (b << 3 | b >> 2);
+        }
+        Image565 s16 = { g16, 8, 6, 8 };
+        Image s32 = { g32, 8, 6, 8 };
+        u32 o1[5 * 4], o2[5 * 4];
+        Image d1 = { o1, 5, 4, 5 }, d2 = { o2, 5, 4, 5 };
+        scaleBilinear565(s16, 1, 1, 6, 5, d1);
+        scaleBilinear(s32, 1, 1, 6, 5, d2);
+        int bad = 0;
+        for (int i = 0; i < 20; i++) if (o1[i] != o2[i]) bad++;
+        CHECK_INT(bad, 0);
+        // pure white and pure red come out exact
+        u16 wr[2] = { 0xFFFF, 0xF800 };
+        Image565 w16 = { wr, 2, 1, 2 };
+        u32 wo[2];
+        Image wd = { wo, 2, 1, 2 };
+        scaleBilinear565(w16, 0, 0, 2, 1, wd);
+        CHECK_INT((int)wo[0], 0xFFFFFF);
+        CHECK_INT((int)wo[1], 0xFF0000);
+    }
     TEST_DONE("imgops");
 }

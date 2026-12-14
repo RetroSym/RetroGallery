@@ -13,6 +13,7 @@ _LIT(KThumbIndex, "thumbs.idx");
 const TInt KMaxSlots = 12000;          // 12000 x 18 KB = 221 MB at most on the memory card
 const TInt KMemMax = 300;              // bitmaps kept in RAM (~9 MB at 88 px)
 const TInt KQueueMax = 80;
+const TInt KSizedMax = 40;             // covers and strip thumbs at their own sizes
 const TInt KHeadBytes = 96 * 1024;     // first bytes of a JPEG: EXIF with its preview
 const TInt KDecodeTimeoutUs = 15000000;
 
@@ -114,6 +115,8 @@ CThumbs::~CThumbs()
     Flush();
     MemClear();
     iMem.Close();
+    SizedClear();
+    iSized.Close();
     iQueue.Close();
     iFailed.Close();
     delete iStore;
@@ -178,8 +181,55 @@ void CThumbs::SetCellSize(TInt aSide)
     MemClear();
     }
 
+void CThumbs::SizedClear()
+    {
+    for (TInt i = 0; i < iSized.Count(); i++) delete iSized[i].iBmp;
+    iSized.Reset();
+    }
+
+CFbsBitmap* CThumbs::GetSized(TInt aItem, TInt aSide, TBool aWant)
+    {
+    if (aSide == iSide) return Get(aItem, aWant);
+    Library& lib = iGal.Lib();
+    if (aItem < 0 || aItem >= lib.count() || aSide < 8 || aSide > 400) return NULL;
+    u64 key = lib.key(aItem);
+    for (TInt i = iSized.Count() - 1; i >= 0; i--)
+        if (iSized[i].iKey == key && iSized[i].iSide == aSide) { iSized[i].iUse = ++iClock; return iSized[i].iBmp; }
+    if (iDiskBudget > 0 && iCache.has(key))
+        {
+        iDiskBudget--;
+        if (iCache.get(key, i565))
+            {
+            CFbsBitmap* nb = NULL;
+            TRAPD(err, nb = ThumbBitmapL(i565, aSide));
+            if (err == KErrNone)
+                {
+                if (iSized.Count() >= KSizedMax)
+                    {
+                    TInt old = 0;
+                    for (TInt i = 1; i < iSized.Count(); i++) if (iSized[i].iUse < iSized[old].iUse) old = i;
+                    delete iSized[old].iBmp;
+                    iSized.Remove(old);
+                    }
+                TSized e;
+                e.iKey = key;
+                e.iSide = aSide;
+                e.iBmp = nb;
+                e.iUse = ++iClock;
+                if (iSized.Append(e) != KErrNone) { delete nb; return NULL; }
+                return nb;
+                }
+            }
+        return NULL;
+        }
+    Get(aItem, aWant);       // not on disk yet: make it the usual way
+    return NULL;
+    }
+
 void CThumbs::Forget(u64 aKey)
     {
+    for (TInt i = iSized.Count() - 1; i >= 0; i--)
+        if (iSized[i].iKey == aKey) { delete iSized[i].iBmp; iSized.Remove(i); }
     for (TInt i = 0; i < iMem.Count(); i++)
         if (iMem[i].iKey == aKey) { delete iMem[i].iBmp; iMem.Remove(i); break; }
     iCache.remove(aKey);

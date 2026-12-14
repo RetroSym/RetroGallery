@@ -30,9 +30,38 @@ Image BmpImage(CFbsBitmap& aBmp)
     return im;
     }
 
+Image565 BmpImage565(CFbsBitmap& aBmp)
+    {
+    Image565 im;
+    TSize s = aBmp.SizeInPixels();
+    im.w = s.iWidth;
+    im.h = s.iHeight;
+    if (aBmp.DisplayMode() != EColor64K) { im.px = NULL; im.stride = 0; return im; }
+    im.px = (u16*)aBmp.DataAddress();
+    im.stride = CFbsBitmap::ScanLineLength(s.iWidth, EColor64K) / 2;
+    return im;
+    }
+
 CFbsBitmap* OrientedCopyL(CFbsBitmap& aSrc, TInt aOrient)
     {
     if (aOrient <= 1 || aOrient > 8) return NULL;
+    if (aSrc.DisplayMode() == EColor64K)
+        {
+        // deep-zoom detail of a very big photo stays 16-bit
+        TSize s = aSrc.SizeInPixels();
+        TSize o = aOrient >= 5 ? TSize(s.iHeight, s.iWidth) : s;
+        CFbsBitmap* out = NewBitmapL(o, EColor64K);
+        TBool ok;
+        {
+        TBmpLock lock(aSrc);
+        Image565 in = BmpImage565(aSrc);
+        Image565 dst = BmpImage565(*out);
+        ok = in.px && dst.px;
+        if (ok) orient565(in, dst, aOrient);
+        }
+        if (!ok) { delete out; User::Leave(KErrNotSupported); }
+        return out;
+        }
     int deg = 0;
     bool mirror = false;
     orientationOps(aOrient, deg, mirror);
@@ -62,19 +91,24 @@ CFbsBitmap* OrientedCopyL(CFbsBitmap& aSrc, TInt aOrient)
     return out;
     }
 
-void ScaleInto(CFbsBitmap& aSrc, const TRect& r, CFbsBitmap& aDst)
+TBool ScaleInto(CFbsBitmap& aSrc, const TRect& r, CFbsBitmap& aDst)
     {
     TBmpLock lock(aSrc);
-    Image in = BmpImage(aSrc);
     Image out = BmpImage(aDst);
-    if (!in.px || !out.px) return;
-    scaleBilinear(in, r.iTl.iX, r.iTl.iY, r.Width(), r.Height(), out);
+    if (!out.px) return EFalse;
+    Image in = BmpImage(aSrc);
+    if (in.px) { scaleBilinear(in, r.iTl.iX, r.iTl.iY, r.Width(), r.Height(), out); return ETrue; }
+    Image565 in16 = BmpImage565(aSrc);
+    if (in16.px) { scaleBilinear565(in16, r.iTl.iX, r.iTl.iY, r.Width(), r.Height(), out); return ETrue; }
+    return EFalse;
     }
 
 CFbsBitmap* ScaledCopyL(CFbsBitmap& aSrc, const TRect& aSrcRect, const TSize& aSize)
     {
     CFbsBitmap* out = NewBitmapL(aSize);
-    ScaleInto(aSrc, aSrcRect, *out);
+    TBool ok = ScaleInto(aSrc, aSrcRect, *out);
+    // never hand back a blank (white) bitmap: callers fall back to the gc scaler
+    if (!ok) { delete out; User::Leave(KErrNotSupported); }
     return out;
     }
 

@@ -16,6 +16,11 @@ If anything crashes or freezes, copy `E:\retrogallery_log.txt` off the phone and
 - [ ] Albums lists camera, screenshots and other folders with counts and covers.
 - [ ] Opening an album shows only its photos.
 - [ ] Recently Deleted lists deleted items; Restore puts a photo back where it was.
+- [ ] Album covers look sharp, not blocky; buttons, icons and switches have smooth edges.
+- [ ] Albums > Album settings: song covers, music folders and cache folders are hidden at first.
+- [ ] Turning "Hide music covers and caches" off brings them back; on hides them again.
+- [ ] "Show only albums I pick" hides everything except the albums switched on below.
+- [ ] An album's own switch hides or shows just that album, and it stays that way after restarting.
 
 ## Viewer
 - [ ] Tapping a 38 MP photo shows it at once (blurry for a moment at most), then sharp.
@@ -23,7 +28,9 @@ If anything crashes or freezes, copy `E:\retrogallery_log.txt` off the phone and
 - [ ] Swipe left and right to the next photo; pull down closes; pull up opens Details.
 - [ ] The strip of small pictures at the bottom scrubs through the album.
 - [ ] A photo taken with the phone turned shows the right way up.
-- [ ] Details shows date, size, camera, exposure, and "Show all EXIF" opens the full list.
+- [ ] Details shows date, size, camera, exposure, and "Show all EXIF" (top of Details) opens the full list, with the bars showing or hidden.
+- [ ] On a 38 MP photo: zoom all the way in, wait for it to sharpen, then zoom all the way out. The photo shows, never a white box. Repeat a few times.
+- [ ] A 38 MP photo taken with the phone turned, zoomed all the way in, is still the right way up.
 - [ ] Heart, Share (Bluetooth, messaging), Rename, Hide, Slideshow work.
 - [ ] Delete asks first, and the photo appears in Recently Deleted.
 
@@ -38,6 +45,10 @@ If anything crashes or freezes, copy `E:\retrogallery_log.txt` off the phone and
 
 ## Video
 - [ ] 360p, 720p and 1080p MP4 files play smoothly with sound; volume keys work.
+- [ ] A wide video turns the screen sideways by itself and fills it; a tall one stays upright.
+- [ ] Tap shows and hides the top and bottom bars; they hide by themselves after 3 seconds.
+- [ ] Double tap switches between the whole picture and filling the screen; so does the frame button.
+- [ ] Volume keys show the volume level at the top; the speaker button mutes and unmutes.
 - [ ] Seek bar, pause and next video work; Back returns to the grid.
 - [ ] An unsupported file shows a clear message, not a crash.
 

@@ -35,6 +35,10 @@ public:
     void BeginFrame(TBool aMoving) { iDiskBudget = aMoving ? 4 : 24; }
     // bitmap for a library item, NULL while it is being made. aWant: queue it if missing
     CFbsBitmap* Get(TInt aItem, TBool aWant = ETrue);
+    // the same picture made smoothly at another square size (album covers, the
+    // viewer's strip), built from the disk record, never stretched from the
+    // grid bitmap. NULL until the record exists (it is queued like Get)
+    CFbsBitmap* GetSized(TInt aItem, TInt aSide, TBool aWant = ETrue);
     TBool Failed(TInt aItem) const;          // no thumbnail possible (draw a placeholder)
     void Pause(TBool aPause);                // e.g. while a full photo decodes
     void LibraryChanged();                   // item indices moved: the queue is stale
@@ -68,6 +72,9 @@ private:
     // memory level
     struct TMem { gl::u64 iKey; CFbsBitmap* iBmp; TUint32 iUse; };
     RArray<TMem> iMem;
+    struct TSized { gl::u64 iKey; TInt iSide; CFbsBitmap* iBmp; TUint32 iUse; };
+    RArray<TSized> iSized;
+    void SizedClear();
     TUint32 iClock;
     // queue (newest last) and failures
     struct TJob { gl::u64 iKey; TInt iItem; };

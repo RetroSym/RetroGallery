@@ -76,6 +76,9 @@ public:
     // settings (small key=value file)
     TInt Setting(const TDesC8& aKey, TInt aDefault) const;
     void SetSetting(const TDesC8& aKey, TInt aValue);
+    // which albums show (Settings > Albums): change Prefs(), then call PrefsChanged()
+    gl::AlbumPrefs& Prefs() { return iPrefs; }
+    void PrefsChanged();                    // applies, saves, tells the screens
 
 private:
     CGallery(RFs& aFs);
@@ -90,6 +93,8 @@ private:
     void SaveTrash();
     void LoadSettingsL();
     void SaveSettings();
+    void LoadPrefsL();
+    void SavePrefs();
     // scanning
     static TInt ScanCb(TAny* aSelf);
     TBool ScanStep();                       // ETrue = more to do
@@ -117,6 +122,7 @@ private:
     RArray<TFlagRec> iFlags;
     struct TSetting { TBuf8<24> iKey; TInt iValue; };
     RArray<TSetting> iSettings;
+    gl::AlbumPrefs iPrefs;
     };
 
 // UTF-16 path helpers between Symbian descriptors and core strings

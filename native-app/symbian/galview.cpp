@@ -336,9 +336,14 @@ void CGalView::Dim(CFbsBitGc& aGc, const TRect& aBox, TInt aLevel)
     aGc.BitBltMasked(b.iTl, iBlack->Bitmap(), TRect(b.Size()), iMask->Bitmap(), EFalse);
     }
 
-void CGalView::DrawThumb(TUiPainter& aP, TInt aItem, TInt x, TInt y, TInt aW, TInt aH, TBool aFetch)
+void CGalView::DrawThumb(TUiPainter& aP, TInt aItem, TInt x, TInt y, TInt aW, TInt aH, TBool aFetch, TBool aOwnSize)
     {
-    CFbsBitmap* b = iThumbs->Get(aItem, aFetch);
+    // covers and the strip are made smoothly at their own size from the disk
+    // record; until that exists the grid bitmap stands in for a frame or two
+    CFbsBitmap* b = NULL;
+    TInt side = Max(aW, aH);
+    if (aOwnSize && side != iThumbs->CellSize()) b = iThumbs->GetSized(aItem, side, aFetch);
+    if (!b) b = iThumbs->Get(aItem, aFetch);
     if (b)
         {
         TSize s = b->SizeInPixels();
@@ -397,19 +402,19 @@ void CGalView::RenderTabs(TUiPainter& aP, TInt aY)
 
 void CGalView::RenderScreen(CGalScreen* aS, TUiPainter& aP, TInt aX)
     {
-    CFbsBitGc& gc = aP.Gc();
-    gc.SetOrigin(TPoint(aX, 0));
-    gc.SetClippingRect(TRect(TPoint(0, 0), iSize));
+    aP.SetOrigin(TPoint(aX, 0));
+    aP.SetClip(TRect(TPoint(0, 0), iSize));
     aS->Draw(aP);
     if (aS->Tabs()) RenderTabs(aP, H() - TabBarH());
-    gc.CancelClippingRect();
-    gc.SetOrigin(TPoint(0, 0));
+    aP.NoClip();
+    aP.SetOrigin(TPoint(0, 0));
     }
 
 void CGalView::Render()
     {
     CFbsBitGc& gc = iBack->Gc();
     TUiPainter p(gc, *iFonts, W());
+    p.SetTarget(iBack->Bitmap());          // smooth edges on shapes and icons
     TInt64 now = Now();
     CGalScreen* s = Active();
     if (iTrans != ETransNone)

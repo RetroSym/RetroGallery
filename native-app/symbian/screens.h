@@ -10,6 +10,7 @@ enum { ETabPhotos = 0, ETabFavourites, ETabAlbums };
 CGalScreen* NewGridScreenL(CGalView& aView, TInt aAlbum, TBool aRoot);   // a KAlbum* or album id
 CGalScreen* NewAlbumsScreenL(CGalView& aView);
 CGalScreen* NewTrashScreenL(CGalView& aView);
+CGalScreen* NewSettingsScreenL(CGalView& aView);     // Albums > Album settings
 // the viewer copies the list; aPos = position in it
 CGalScreen* NewViewerL(CGalView& aView, const gl::Vec<int>& aList, TInt aPos, TBool aSlideshow = EFalse);
 CGalScreen* NewExifScreenL(CGalView& aView, TInt aItem);

@@ -18,7 +18,7 @@ public:
     TBool Busy() const { return iDown || iScroll.Moving(); }
     TBool Back();
 private:
-    enum { ERowVideos = 1000, ERowFav, ERowHidden, ERowTrash };
+    enum { ERowVideos = 1000, ERowFav, ERowHidden, ERowTrash, ERowSettings };
     TInt Top() const { return iView.U(52); }
     TInt ViewH() const { return iView.H() - iView.TabBarH() - Top(); }
     TInt CardW() const { return (iView.W() - iView.U(16) * 3) / 2; }
@@ -54,7 +54,7 @@ void CAlbumsScreen::Build()
     iFav = l.size();
     lib.listFlags(kFlagHidden, l);
     iHidden = l.size();
-    TInt total = RowsY() + iView.U(56) * 6 + iView.U(80);
+    TInt total = RowsY() + iView.U(56) * 7 + iView.U(80);
     iScroll.SetMax(total - ViewH());
     }
 
@@ -80,7 +80,7 @@ void CAlbumsScreen::Draw(TUiPainter& aP)
         TInt y = y0 + v.U(48) + (i / 2) * (ch + v.U(8));
         if (y + ch < top || y > bottom) continue;
         const Album& a = iAlbums[i];
-        v.DrawThumb(aP, a.cover, x, y, cw, cw);
+        v.DrawThumb(aP, a.cover, x, y, cw, cw, ETrue, ETrue);
         if (iPressed == i) v.Veil(aP.Gc(), TRect(x, y, x + cw, y + cw), ETrue);
         const wch* n = lib.albumName(a.id);
         TPtrC name((const TText*)n, wlen(n));
@@ -97,13 +97,15 @@ void CAlbumsScreen::Draw(TUiPainter& aP)
     _LIT(KRFav, "Favourites");
     _LIT(KRHidden, "Hidden");
     _LIT(KRTrash, "Recently Deleted");
+    _LIT(KRSettings, "Album settings");
     struct TRow { TInt id; TInt icon; const TDesC* name; TInt count; };
-    TRow rows[4] = {
+    TRow rows[5] = {
         { ERowVideos, EIcVideo, &KRVideos, iVideos },
         { ERowFav, EIcHeart, &KRFav, iFav },
         { ERowHidden, EIcHidden, &KRHidden, iHidden },
-        { ERowTrash, EIcTrash, &KRTrash, v.Gal().Trash().count() } };
-    for (TInt i = 0; i < 4; i++)
+        { ERowTrash, EIcTrash, &KRTrash, v.Gal().Trash().count() },
+        { ERowSettings, EIcGear, &KRSettings, -1 } };
+    for (TInt i = 0; i < 5; i++)
         {
         if (i == 2)
             {
@@ -116,7 +118,7 @@ void CAlbumsScreen::Draw(TUiPainter& aP)
         aP.Icon(rows[i].icon, v.U(32), ry + h / 2, v.U(22), KUiAcc);
         aP.Text(v.U(60), ry + (h - v.U(17)) / 2, *rows[i].name, KUiFg, v.U(17));
         TBuf<16> c;
-        c.AppendNum(rows[i].count);
+        if (rows[i].count >= 0) c.AppendNum(rows[i].count);
         TInt cw2 = aP.Width(c, v.U(16));
         aP.Text(v.W() - v.U(36) - cw2, ry + (h - v.U(16)) / 2, c, KUiSub, v.U(16));
         aP.Icon(EIcNext, v.W() - v.U(20), ry + h / 2, v.U(12), KUiDim);
@@ -141,8 +143,8 @@ TInt CAlbumsScreen::Hit(const TPoint& aPt) const
         }
     TInt ry = RowsY() + v.U(40);
     TInt h = v.U(52);
-    TInt ids[4] = { ERowVideos, ERowFav, ERowHidden, ERowTrash };
-    for (TInt i = 0; i < 4; i++)
+    TInt ids[5] = { ERowVideos, ERowFav, ERowHidden, ERowTrash, ERowSettings };
+    for (TInt i = 0; i < 5; i++)
         {
         if (i == 2) ry += v.U(56);
         if (y >= ry && y < ry + h) return ids[i];
@@ -157,6 +159,7 @@ void CAlbumsScreen::Open(TInt aWhat)
     CGalScreen* s = NULL;
     TInt err = KErrNone;
     if (aWhat == ERowTrash) { TRAP(err, s = NewTrashScreenL(iView)); }
+    else if (aWhat == ERowSettings) { TRAP(err, s = NewSettingsScreenL(iView)); }
     else
         {
         TInt album = aWhat == ERowVideos ? KAlbumVideos : aWhat == ERowFav ? KAlbumFavourites :

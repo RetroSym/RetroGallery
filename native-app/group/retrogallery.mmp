@@ -12,13 +12,13 @@ EPOCHEAPSIZE    0x40000 0x3000000
 
 SOURCEPATH      ..\symbian
 SOURCE          app.cpp gallery.cpp galview.cpp galengine.cpp touch.cpp
-SOURCE          scr_grid.cpp scr_albums.cpp scr_trash.cpp scr_viewer.cpp scr_exif.cpp scr_editor.cpp scr_video.cpp
+SOURCE          scr_grid.cpp scr_albums.cpp scr_trash.cpp scr_viewer.cpp scr_exif.cpp scr_editor.cpp scr_video.cpp scr_settings.cpp
 SOURCE          thumbs.cpp photoload.cpp editsave.cpp bmputil.cpp
 SOURCE          ui_gfx.cpp ui_log.cpp ui_video.cpp volkeys.cpp
 
 SOURCEPATH      ..\core
 SOURCE          exif.cpp exiftags.cpp mp4info.cpp media.cpp imgops.cpp render.cpp thumbcache.cpp
-SOURCE          gesture.cpp history.cpp trash.cpp
+SOURCE          gesture.cpp history.cpp trash.cpp aa.cpp
 
 SOURCEPATH      ..\data
 START RESOURCE  retrogallery.rss

@@ -24,6 +24,17 @@ void orientationOps(int orient, int& degrees, bool& mirror);
 bool clampRect(int w, int h, int& x, int& y, int& cw, int& ch);
 // box/bilinear scale of a region into out (any size)
 void scaleBilinear(const Image& in, int sx, int sy, int sw, int sh, Image& out);
+// 16-bit RGB565 pictures (the viewer's deep-zoom detail of a 38 MP photo)
+struct Image565
+{
+    u16* px;
+    int w, h, stride;            // stride in pixels
+};
+// the same scale, reading RGB565 and writing 32-bit
+void scaleBilinear565(const Image565& in, int sx, int sy, int sw, int sh, Image& out);
+// EXIF orientation 1..8 applied to a 565 picture; out is w*h or h*w (sides swapped
+// for 5..8); in and out differ
+void orient565(const Image565& in, Image565& out, int orient);
 
 // colour --------------------------------------------------------------
 // tone curve: up to 16 points (x ascending, 0..255), smooth through them

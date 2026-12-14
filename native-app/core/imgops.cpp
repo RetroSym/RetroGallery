@@ -102,6 +102,75 @@ void scaleBilinear(const Image& in, int sx, int sy, int sw, int sh, Image& out)
     }
 }
 
+static inline u32 px565(u16 v)
+{
+    u32 r = (v >> 11) & 31, g = (v >> 5) & 63, b = v & 31;
+    return ((r << 3 | r >> 2) << 16) | ((g << 2 | g >> 4) << 8) | (b << 3 | b >> 2);
+}
+
+void scaleBilinear565(const Image565& in, int sx, int sy, int sw, int sh, Image& out)
+{
+    if (!in.px || !clampRect(in.w, in.h, sx, sy, sw, sh) || out.w <= 0 || out.h <= 0) return;
+    i64 stepX = ((i64)sw << 16) / out.w, stepY = ((i64)sh << 16) / out.h;
+    for (int oy = 0; oy < out.h; oy++)
+    {
+        i64 fy = ((i64)sy << 16) + stepY * oy + stepY / 2 - 0x8000;
+        if (fy < ((i64)sy << 16)) fy = (i64)sy << 16;
+        int y0 = (int)(fy >> 16), wy = (int)(fy & 0xffff) >> 8;
+        int y1 = y0 + 1 < sy + sh ? y0 + 1 : y0;
+        const u16* r0 = in.px + y0 * in.stride;
+        const u16* r1 = in.px + y1 * in.stride;
+        u32* o = out.px + oy * out.stride;
+        for (int ox = 0; ox < out.w; ox++)
+        {
+            i64 fx = ((i64)sx << 16) + stepX * ox + stepX / 2 - 0x8000;
+            if (fx < ((i64)sx << 16)) fx = (i64)sx << 16;
+            int x0 = (int)(fx >> 16), wx = (int)(fx & 0xffff) >> 8;
+            int x1 = x0 + 1 < sx + sw ? x0 + 1 : x0;
+            u32 a = px565(r0[x0]), b = px565(r0[x1]), c = px565(r1[x0]), d = px565(r1[x1]);
+            int res = 0;
+            for (int sh8 = 0; sh8 <= 16; sh8 += 8)
+            {
+                int ca = (a >> sh8) & 255, cb = (b >> sh8) & 255, cc = (c >> sh8) & 255, cd = (d >> sh8) & 255;
+                int top = ca * (256 - wx) + cb * wx, bot = cc * (256 - wx) + cd * wx;
+                int v = (top * (256 - wy) + bot * wy + 32768) >> 16;
+                res |= v << sh8;
+            }
+            o[ox] = (u32)res;
+        }
+    }
+}
+
+void orient565(const Image565& in, Image565& out, int orient)
+{
+    if (!in.px || !out.px) return;
+    int w = in.w, h = in.h;
+    bool swap = orient >= 5 && orient <= 8;
+    int ow = swap ? h : w, oh = swap ? w : h;
+    if (out.w != ow || out.h != oh) return;
+    // for each output pixel, where it comes from in the stored picture
+    for (int oy = 0; oy < oh; oy++)
+    {
+        u16* o = out.px + oy * out.stride;
+        for (int ox = 0; ox < ow; ox++)
+        {
+            int x, y;
+            switch (orient)
+            {
+            case 2: x = w - 1 - ox; y = oy; break;               // mirrored
+            case 3: x = w - 1 - ox; y = h - 1 - oy; break;       // 180
+            case 4: x = ox; y = h - 1 - oy; break;               // mirrored upside down
+            case 5: x = oy; y = ox; break;                       // transposed
+            case 6: x = oy; y = h - 1 - ox; break;               // 90 clockwise
+            case 7: x = w - 1 - oy; y = h - 1 - ox; break;       // transverse
+            case 8: x = w - 1 - oy; y = ox; break;               // 270 clockwise
+            default: x = ox; y = oy; break;
+            }
+            o[ox] = in.px[y * in.stride + x];
+        }
+    }
+}
+
 // ---- colour
 // 2^(ev/100) * 256 for ev -200..200: 2^(whole stops) times 2^(frac) from a
 // 1/100-stop table (256 * 2^(k/100), k = 0..99)

@@ -81,7 +81,7 @@ public:
     void Veil(CFbsBitGc& aGc, const TRect& aBox, TBool aWhite = ETrue);   // pressed look / dim
     void Dim(CFbsBitGc& aGc, const TRect& aBox, TInt aLevel);             // black at aLevel/255
     // thumbnail or placeholder for a library item in a w x h cell
-    void DrawThumb(TUiPainter& aP, TInt aItem, TInt x, TInt y, TInt aW, TInt aH, TBool aFetch = ETrue);
+    void DrawThumb(TUiPainter& aP, TInt aItem, TInt x, TInt y, TInt aW, TInt aH, TBool aFetch = ETrue, TBool aOwnSize = EFalse);
     void TopBar(TUiPainter& aP, const TDesC& aTitle, TBool aBack, const TDesC& aRight);
     TBool TopBarHit(const TPoint& aPt, TInt& aWhich) const;   // 0 back, 1 right action
     TInt64 Now() const;

@@ -21,13 +21,15 @@ private:
     CFbsBitmap& iBmp;
     };
 gl::Image BmpImage(CFbsBitmap& aBmp);         // call while locked; px NULL when not 16MU
+gl::Image565 BmpImage565(CFbsBitmap& aBmp);   // same for EColor64K; px NULL otherwise
 
 // a new bitmap with the EXIF orientation applied (aSrc kept); NULL when aOrient is 1
 CFbsBitmap* OrientedCopyL(CFbsBitmap& aSrc, TInt aOrient);
-// a new aSize bitmap: aSrc's region aSrcRect scaled with averaging (crisp at any ratio)
+// a new aSize bitmap: aSrc's region aSrcRect scaled (aSrc 32- or 16-bit); leaves
+// KErrNotSupported for any other mode instead of returning a blank bitmap
 CFbsBitmap* ScaledCopyL(CFbsBitmap& aSrc, const TRect& aSrcRect, const TSize& aSize);
 // scale into an existing bitmap (sizes from the bitmaps)
-void ScaleInto(CFbsBitmap& aSrc, const TRect& aSrcRect, CFbsBitmap& aDst);
+TBool ScaleInto(CFbsBitmap& aSrc, const TRect& aSrcRect, CFbsBitmap& aDst);   // EFalse: not done
 // RGB565 thumbnail record -> bitmap of aSide x aSide (scaled when aSide != 96)
 CFbsBitmap* ThumbBitmapL(const gl::u16* a565, TInt aSide);
 // bitmap -> 96x96 RGB565 record (centre crop)

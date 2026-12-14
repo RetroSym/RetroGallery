@@ -261,5 +261,113 @@ int main()
         formatDuration(725400, o, sizeof(o)); CHECK_STR(o, "12:05");
         formatDuration(3753000, o, sizeof(o)); CHECK_STR(o, "1:02:33");
     }
+    // album settings: music covers and caches hidden, picks, "only the ones I pick"
+    {
+        wch f[128];
+        CHECK(junkFolder(f, W("E:\\Music\\Artist\\Album\\", f)));
+        CHECK(junkFolder(f, W("C:\\Data\\Others\\Cache\\", f)));
+        CHECK(junkFolder(f, W("E:\\Private\\2000AF9B\\thumbnails\\", f)));
+        CHECK(junkFolder(f, W("E:\\Sounds\\Digital\\", f)));
+        CHECK(junkFolder(f, W("E:\\Videos\\VideoCache\\", f)));
+        CHECK(!junkFolder(f, W("E:\\Images\\201212\\201212A0\\", f)));
+        CHECK(!junkFolder(f, W("E:\\WhatsApp\\Images\\", f)));
+        CHECK(!junkFolder(f, W("E:\\Musician photos\\", f)));     // only whole names for "music"
+        CHECK(junkFileName(f, W("Folder.jpg", f)));
+        CHECK(junkFileName(f, W("AlbumArt_{1234}_Large.jpg", f)));
+        CHECK(junkFileName(f, W("AlbumArtSmall.jpg", f)));
+        CHECK(junkFileName(f, W("cover.JPG", f)));
+        CHECK(junkFileName(f, W("._IMG_1.jpg", f)));
+        CHECK(!junkFileName(f, W("IMG_1.jpg", f)));
+        CHECK(!junkFileName(f, W("folders.jpg", f)));
+
+        Library P;
+        add(P, "E:\\Images\\201212\\201212A0\\", "20121214001.jpg", 2026, 12, 14, 9);
+        add(P, "E:\\Music\\Queen\\Greatest Hits\\", "Folder.jpg", 2026, 12, 1, 9);
+        add(P, "E:\\Music\\Queen\\Greatest Hits\\", "AlbumArtSmall.jpg", 2026, 12, 1, 9);
+        add(P, "C:\\Data\\Cache\\", "x1.jpg", 2026, 12, 2, 9);
+        add(P, "E:\\Holiday\\", "beach.jpg", 2026, 12, 3, 9);
+        add(P, "E:\\Holiday\\", "Folder.jpg", 2026, 12, 3, 8);    // a cover in a real album
+        add(P, "E:\\WhatsApp\\Images\\", "IMG-1.jpg", 2026, 12, 4, 9);
+        P.sort();
+        Vec<Album> al;
+        P.albums(al);
+        CHECK_INT(al.size(), 5);          // no prefs: everything shows
+        Vec<int> v;
+        P.listAll(v);
+        CHECK_INT(v.size(), 7);
+
+        AlbumPrefs pr;                    // defaults: covers and caches hidden
+        P.setAlbumPrefs(&pr);
+        P.albums(al);
+        CHECK_INT(al.size(), 3);          // Camera, Holiday, Images (WhatsApp)
+        P.listAll(v);
+        CHECK_INT(v.size(), 3);           // Holiday's Folder.jpg is gone too
+        Vec<Album> all;
+        P.allAlbums(all);
+        CHECK_INT(all.size(), 5);         // the settings list still shows every album
+        int music = -1, holiday = -1;
+        for (int a = 0; a < all.size(); a++)
+        {
+            const wch* nm = P.albumName(all[a].id);
+            if (wcmpNoCase(nm, wlen(nm), t, W("Greatest Hits", t)) == 0) music = all[a].id;
+            if (wcmpNoCase(nm, wlen(nm), t, W("Holiday", t)) == 0) holiday = all[a].id;
+        }
+        CHECK(music >= 0 && holiday >= 0);
+        CHECK(P.albumJunk(music));
+        CHECK(!P.albumJunk(holiday));
+        CHECK(!P.albumShown(music));
+
+        // picking the music album back shows it (its covers stay hidden while the switch is on)
+        CHECK(pr.setChoice(t, W("greatest hits", t), 1));
+        P.applyPrefs();
+        CHECK(P.albumShown(music));
+        P.listAlbum(music, v);
+        CHECK_INT(v.size(), 0);
+        pr.hideJunk = false;
+        P.applyPrefs();
+        P.listAlbum(music, v);
+        CHECK_INT(v.size(), 2);
+        P.albums(al);
+        CHECK_INT(al.size(), 5);
+
+        // only the picked ones
+        pr.onlyPicked = true;
+        CHECK(pr.setChoice(t, W("Holiday", t), 1));
+        CHECK(pr.setChoice(t, W("Cache", t), 0));
+        P.applyPrefs();
+        P.albums(al);
+        CHECK_INT(al.size(), 2);
+        P.listAll(v);
+        CHECK_INT(v.size(), 4);           // 2 covers (switch off) + beach + Holiday's Folder.jpg
+
+        // save and load
+        Vec<u8> buf;
+        CHECK(pr.save(buf));
+        AlbumPrefs q;
+        CHECK(q.load(buf.data(), buf.size()));
+        CHECK(!q.hideJunk);
+        CHECK(q.onlyPicked);
+        CHECK_INT(q.choices(), 3);
+        CHECK_INT(q.choice(t, W("HOLIDAY", t)), 1);
+        CHECK_INT(q.choice(t, W("Cache", t)), 0);
+        CHECK_INT(q.choice(t, W("Camera", t)), -1);
+        CHECK(q.setChoice(t, W("Cache", t), -1));
+        CHECK_INT(q.choices(), 2);
+        CHECK_INT(q.choice(t, W("Cache", t)), -1);
+        // a name with a non-ASCII letter survives the file
+        wch u[4] = { 'C', 0x00E9, 0x0915, 0 };
+        CHECK(q.setChoice(u, 3, 0));
+        CHECK(q.save(buf));
+        AlbumPrefs r;
+        CHECK(r.load(buf.data(), buf.size()));
+        CHECK_INT(r.choice(u, 3), 0);
+        u8 bad[4] = { 'x', 'y', 'z', '\n' };
+        CHECK(!r.load(bad, 4));
+        CHECK(r.hideJunk && !r.onlyPicked && r.choices() == 0);
+
+        P.setAlbumPrefs(0);               // detached: everything again
+        P.albums(al);
+        CHECK_INT(al.size(), 5);
+    }
     TEST_DONE("media");
 }

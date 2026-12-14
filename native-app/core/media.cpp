@@ -1,5 +1,6 @@
 // media: see media.h
 #include "media.h"
+#include <string.h>
 
 namespace gl {
 
@@ -40,7 +41,7 @@ int kindFromName(const wch* aName, int aLen)
     return -1;
 }
 
-Library::Library() {}
+Library::Library() : m_prefs(0) {}
 Library::~Library() {}
 
 void Library::clear()
@@ -51,6 +52,9 @@ void Library::clear()
     m_hash.clear();
     m_albumOf.clear();
     m_albumNames.clear();
+    m_albumJunk.clear();
+    m_albumHide.clear();
+    m_itemHide.clear();
 }
 
 u32 Library::addString(const wch* s, int aLen)
@@ -336,6 +340,213 @@ void Library::buildAlbums()
         }
         m_albumOf[f] = found;
     }
+    // an album is junk when every folder in it is (Camera never is)
+    int na = m_albumNames.size();
+    m_albumJunk.resize(na);
+    for (int a = 0; a < na; a++) m_albumJunk[a] = (a != camera);
+    for (int f = 0; f < m_folders.size(); f++)
+    {
+        int a = m_albumOf[f];
+        if (m_albumJunk[a])
+        {
+            const wch* p = folderPath(f);
+            if (!junkFolder(p, wlen(p))) m_albumJunk[a] = 0;
+        }
+    }
+    applyPrefs();
+}
+
+void Library::applyPrefs()
+{
+    int na = m_albumNames.size();
+    if (!m_albumHide.resize(na) || !m_itemHide.resize(m_items.size())) { m_albumHide.clear(); m_itemHide.clear(); return; }
+    for (int a = 0; a < na; a++)
+    {
+        const wch* n = albumName(a);
+        m_albumHide[a] = m_prefs && !m_prefs->shows(n, wlen(n), albumJunk(a));
+    }
+    bool covers = m_prefs && m_prefs->hideJunk;
+    for (int i = 0; i < m_items.size(); i++)
+    {
+        int f = m_items[i].folder;
+        int a = f < m_albumOf.size() ? m_albumOf[f] : -1;
+        u8 h = (a >= 0 && a < na) ? m_albumHide[a] : 0;
+        if (!h && covers)
+        {
+            const wch* n = name(i);
+            h = junkFileName(n, wlen(n));
+        }
+        m_itemHide[i] = h;
+    }
+}
+
+// ---- album prefs and junk rules
+static bool wEqA(const wch* s, int n, const char* a)      // case-insensitive, whole
+{
+    int i = 0;
+    for (; i < n && a[i]; i++) if (lowerW(s[i]) != (wch)a[i]) return false;
+    return i == n && !a[i];
+}
+
+static bool wHasA(const wch* s, int n, const char* a)     // case-insensitive substring
+{
+    int m = (int)strlen(a);
+    for (int i = 0; i + m <= n; i++)
+    {
+        int k = 0;
+        while (k < m && lowerW(s[i + k]) == (wch)a[k]) k++;
+        if (k == m) return true;
+    }
+    return false;
+}
+
+static bool wStartsA(const wch* s, int n, const char* a)
+{
+    int m = (int)strlen(a);
+    if (n < m) return false;
+    for (int k = 0; k < m; k++) if (lowerW(s[k]) != (wch)a[k]) return false;
+    return true;
+}
+
+static bool junkPart(const wch* s, int n)
+{
+    static const char* const contains[] = { "cache", "thumb", "albumart", "artwork", "podcast", "lyric", 0 };
+    static const char* const equals[] = { "music", "my music", "songs", "sounds", "audio", "mp3", "ringtones",
+        "playlists", "radio", "temp", "tmp", "temporary", "browser", "webkit", "opera", "logs", 0 };
+    for (int i = 0; contains[i]; i++) if (wHasA(s, n, contains[i])) return true;
+    for (int i = 0; equals[i]; i++) if (wEqA(s, n, equals[i])) return true;
+    return false;
+}
+
+bool junkFolder(const wch* p, int n)
+{
+    int s = 0;
+    for (int i = 0; i <= n; i++)
+        if (i == n || p[i] == '\\' || p[i] == '/')
+        {
+            if (i > s && junkPart(p + s, i - s)) return true;
+            s = i + 1;
+        }
+    return false;
+}
+
+bool junkFileName(const wch* a, int n)
+{
+    // the name without its extension
+    int e = n;
+    while (e > 0 && a[e - 1] != '.') e--;
+    int b = e > 0 ? e - 1 : n;
+    if (wEqA(a, b, "folder") || wEqA(a, b, "cover") || wEqA(a, b, "front") || wEqA(a, b, "albumartsmall"))
+        return true;
+    if (wStartsA(a, b, "albumart")) return true;      // AlbumArt_{...}_Large.jpg
+    if (n > 2 && a[0] == '.' && a[1] == '_') return true;   // ._name.jpg left by a Mac
+    return false;
+}
+
+int AlbumPrefs::choice(const wch* aName, int aLen) const
+{
+    for (int i = 0; i < m_e.size(); i++)
+        if (wcmpNoCase(m_pool.data() + m_e[i].off, m_e[i].len, aName, aLen) == 0) return m_e[i].choice;
+    return -1;
+}
+
+bool AlbumPrefs::setChoice(const wch* aName, int aLen, int aChoice)
+{
+    for (int i = 0; i < m_e.size(); i++)
+        if (wcmpNoCase(m_pool.data() + m_e[i].off, m_e[i].len, aName, aLen) == 0)
+        {
+            if (aChoice < 0) m_e.removeAt(i);      // its name stays in the pool: harmless
+            else m_e[i].choice = aChoice ? 1 : 0;
+            return true;
+        }
+    if (aChoice < 0 || aLen <= 0) return true;
+    Entry e;
+    e.off = m_pool.size();
+    e.len = aLen;
+    e.choice = aChoice ? 1 : 0;
+    if (!m_pool.reserve(m_pool.size() + aLen)) return false;
+    for (int i = 0; i < aLen; i++) m_pool.push(aName[i]);
+    return m_e.push(e);
+}
+
+bool AlbumPrefs::shows(const wch* aName, int aLen, bool aJunk) const
+{
+    int c = choice(aName, aLen);
+    if (c >= 0) return c == 1;
+    if (onlyPicked) return false;
+    return !(hideJunk && aJunk);
+}
+
+static bool putUtf8(Vec<u8>& o, u32 c)
+{
+    bool ok = true;
+    if (c < 0x80) ok = o.push((u8)c);
+    else if (c < 0x800) { ok = o.push((u8)(0xC0 | (c >> 6))) && o.push((u8)(0x80 | (c & 63))); }
+    else { ok = o.push((u8)(0xE0 | (c >> 12))) && o.push((u8)(0x80 | ((c >> 6) & 63))) && o.push((u8)(0x80 | (c & 63))); }
+    return ok;
+}
+
+static bool putA(Vec<u8>& o, const char* a)
+{
+    while (*a) if (!o.push((u8)*a++)) return false;
+    return true;
+}
+
+bool AlbumPrefs::save(Vec<u8>& o) const
+{
+    o.clear();
+    bool ok = putA(o, "RGALB 1\n") && putA(o, hideJunk ? "junk=1\n" : "junk=0\n") && putA(o, onlyPicked ? "only=1\n" : "only=0\n");
+    for (int i = 0; ok && i < m_e.size(); i++)
+    {
+        ok = o.push(m_e[i].choice ? '+' : '-');
+        const wch* s = m_pool.data() + m_e[i].off;
+        for (int k = 0; ok && k < m_e[i].len; k++)
+        {
+            u32 c = s[k];
+            if (c == '\n' || c == '\r') c = ' ';
+            ok = putUtf8(o, c);
+        }
+        ok = ok && o.push('\n');
+    }
+    return ok;
+}
+
+bool AlbumPrefs::load(const u8* d, u32 aLen)
+{
+    hideJunk = true;
+    onlyPicked = false;
+    clearChoices();
+    const char* head = "RGALB 1\n";
+    u32 hl = (u32)strlen(head);
+    if (aLen < hl || memcmp(d, head, hl) != 0) return false;
+    u32 p = hl;
+    Vec<wch> name;
+    while (p < aLen)
+    {
+        u32 e = p;
+        while (e < aLen && d[e] != '\n') e++;
+        const u8* l = d + p;
+        u32 n = e - p;
+        if (n && l[n - 1] == '\r') n--;
+        if (n == 6 && memcmp(l, "junk=", 5) == 0) hideJunk = l[5] == '1';
+        else if (n == 6 && memcmp(l, "only=", 5) == 0) onlyPicked = l[5] == '1';
+        else if (n > 1 && (l[0] == '+' || l[0] == '-'))
+        {
+            name.clear();
+            for (u32 k = 1; k < n; )
+            {
+                u32 c = l[k];
+                int more = c >= 0xE0 ? 2 : (c >= 0xC0 ? 1 : 0);
+                c &= more == 2 ? 0x0F : (more == 1 ? 0x1F : 0x7F);
+                k++;
+                for (int m = 0; m < more && k < n; m++, k++) c = (c << 6) | (l[k] & 63);
+                name.push((wch)c);
+            }
+            setChoice(name.data(), name.size(), l[0] == '+' ? 1 : 0);
+        }
+        p = e + 1;
+    }
+    return true;
 }
 
 void Library::listAll(Vec<int>& aOut, int aKind) const
@@ -343,42 +554,68 @@ void Library::listAll(Vec<int>& aOut, int aKind) const
     aOut.clear();
     aOut.reserve(m_items.size());
     for (int i = 0; i < m_items.size(); i++)
-        if ((aKind < 0 || m_items[i].kind == aKind) && !(m_items[i].flags & kFlagHidden)) aOut.push(i);
+        if ((aKind < 0 || m_items[i].kind == aKind) && shown(i)) aOut.push(i);
 }
 
 void Library::listAlbum(int aAlbum, Vec<int>& aOut) const
 {
     aOut.clear();
     for (int i = 0; i < m_items.size(); i++)
-        if (m_albumOf[m_items[i].folder] == aAlbum && !(m_items[i].flags & kFlagHidden)) aOut.push(i);
+        if (m_albumOf[m_items[i].folder] == aAlbum && shown(i)) aOut.push(i);
 }
 
 void Library::listFlags(u8 aFlag, Vec<int>& aOut) const
 {
     aOut.clear();
+    // the Hidden album lists every hidden item; the others leave out hidden albums
     for (int i = 0; i < m_items.size(); i++)
-        if (m_items[i].flags & aFlag) aOut.push(i);
+        if ((m_items[i].flags & aFlag) && (aFlag == kFlagHidden || shown(i))) aOut.push(i);
+}
+
+static void countAlbums(const Library& aLib, Vec<Album>& aOut, bool aAll)
+{
+    aOut.clear();
+    int na = aLib.albumCount();
+    if (!aOut.resize(na)) return;
+    for (int a = 0; a < na; a++) { aOut[a].id = a; aOut[a].count = 0; aOut[a].videos = 0; aOut[a].cover = -1; aOut[a].newest = 0; }
+    for (int i = 0; i < aLib.count(); i++)
+    {
+        if (aAll ? (aLib.item(i).flags & kFlagHidden) != 0 : !aLib.shown(i)) continue;
+        Album& al = aOut[aLib.albumOf(i)];
+        if (al.cover < 0) { al.cover = i; al.newest = aLib.item(i).time; }
+        al.count++;
+        if (aLib.item(i).kind == kVideo) al.videos++;
+    }
+    int w = 0;
+    for (int a = 0; a < na; a++) if (aOut[a].count) aOut[w++] = aOut[a];
+    aOut.resize(w);
+}
+
+void Library::allAlbums(Vec<Album>& aOut) const
+{
+    countAlbums(*this, aOut, true);
+    // by name, so the list in Settings is easy to scan
+    for (int i = 1; i < aOut.size(); i++)
+    {
+        Album v = aOut[i];
+        const wch* vn = albumName(v.id);
+        int j = i - 1;
+        while (j >= 0)
+        {
+            const wch* jn = albumName(aOut[j].id);
+            if (wcmpNoCase(jn, wlen(jn), vn, wlen(vn)) <= 0) break;
+            aOut[j + 1] = aOut[j];
+            j--;
+        }
+        aOut[j + 1] = v;
+    }
 }
 
 void Library::albums(Vec<Album>& aOut) const
 {
-    aOut.clear();
-    int na = m_albumNames.size();
-    if (!aOut.resize(na)) return;
-    for (int a = 0; a < na; a++) { aOut[a].id = a; aOut[a].count = 0; aOut[a].videos = 0; aOut[a].cover = -1; aOut[a].newest = 0; }
-    for (int i = 0; i < m_items.size(); i++)    // newest first: the first hit is the cover
-    {
-        if (m_items[i].flags & kFlagHidden) continue;
-        Album& al = aOut[m_albumOf[m_items[i].folder]];
-        if (al.cover < 0) { al.cover = i; al.newest = m_items[i].time; }
-        al.count++;
-        if (m_items[i].kind == kVideo) al.videos++;
-    }
-    // drop empty ones, sort by newest (insertion: few albums)
-    int w = 0;
-    for (int a = 0; a < na; a++) if (aOut[a].count) aOut[w++] = aOut[a];
-    aOut.resize(w);
-    for (int i = 1; i < w; i++)
+    countAlbums(*this, aOut, false);     // empty ones (all hidden) left out
+    // newest first (insertion: few albums)
+    for (int i = 1; i < aOut.size(); i++)
     {
         Album v = aOut[i];
         int j = i - 1;

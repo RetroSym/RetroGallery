@@ -3,6 +3,12 @@
 #include <w32std.h>
 #include <utf.h>
 #include "ui_gfx.h"
+#include "bmputil.h"
+#include "../core/aa.h"
+
+using gl::AaPath;
+static inline TInt Fx(TInt aPx) { return aPx * gl::kAaOne; }            // pixel edge
+static inline TInt Fc(TInt aPx) { return aPx * gl::kAaOne + gl::kAaOne / 2; }   // pixel centre
 
 TUint32 UiBlend(TUint32 c1, TUint32 c2, TInt a)
     {
@@ -76,8 +82,60 @@ CFont* CUiFonts::Font(TInt aPx, TBool aBold)
 
 // ------------------------------------------------------------------ painter
 TUiPainter::TUiPainter(CFbsBitGc& aGc, CUiFonts& aFonts, TInt aW)
-    : iGc(aGc), iFonts(aFonts), iW(aW)
+    : iGc(aGc), iFonts(aFonts), iW(aW), iTarget(NULL), iClipOn(EFalse)
     {
+    }
+
+void TUiPainter::SetOrigin(const TPoint& aOrigin)
+    {
+    iOrigin = aOrigin;
+    iGc.SetOrigin(aOrigin);
+    }
+
+void TUiPainter::SetClip(const TRect& aRect)
+    {
+    iGc.SetClippingRect(aRect);          // CFbsBitGc moves it by the origin
+    iClip = aRect;
+    iClip.Move(iOrigin);
+    iClipOn = ETrue;
+    }
+
+void TUiPainter::NoClip()
+    {
+    iGc.CancelClippingRect();
+    iClipOn = EFalse;
+    }
+
+TBool TUiPainter::Fill(AaPath& aPath, TUint32 aCol)
+    {
+    if (!iTarget || !aPath.ok()) return EFalse;
+    if (!aPath.edges()) return ETrue;
+    TBmpLock lock(*iTarget);
+    gl::Image im = BmpImage(*iTarget);
+    if (!im.px) return EFalse;
+    gl::AaClip c;
+    if (iClipOn) { c.x1 = iClip.iTl.iX; c.y1 = iClip.iTl.iY; c.x2 = iClip.iBr.iX; c.y2 = iClip.iBr.iY; }
+    else { c.x1 = 0; c.y1 = 0; c.x2 = im.w; c.y2 = im.h; }
+    gl::aaFill(aPath, im, aCol, 255, c, iOrigin.iX, iOrigin.iY);
+    return ETrue;
+    }
+
+TBool TUiPainter::PolyF(const TInt* aXy, TInt aN, TUint32 aCol)
+    {
+    if (!iTarget || aN < 3) return !!iTarget;
+    AaPath path;
+    path.moveTo(aXy[0], aXy[1]);
+    for (TInt i = 1; i < aN; i++) path.lineTo(aXy[2 * i], aXy[2 * i + 1]);
+    path.close(0);
+    return Fill(path, aCol);
+    }
+
+TBool TUiPainter::LinesF(const TInt* aXy, TInt aN, TUint32 aCol, TInt aW256)
+    {
+    if (!iTarget) return EFalse;
+    AaPath path;
+    path.addStroke(aXy, aN, aW256);
+    return Fill(path, aCol);
     }
 
 void TUiPainter::Rect(TInt x1, TInt y1, TInt x2, TInt y2, TUint32 aCol)
@@ -94,6 +152,29 @@ void TUiPainter::RRect(TInt x1, TInt y1, TInt x2, TInt y2, TInt r, TUint32 aCol)
     TInt m = Min((x2 - x1) / 2, (y2 - y1) / 2);
     if (r > m) r = m;
     if (r < 2) { Rect(x1, y1, x2, y2, aCol); return; }
+    if (iTarget)
+        {
+        // straight parts with the gc, the four round corners smooth
+        Rect(x1 + r, y1, x2 - r, y2, aCol);
+        Rect(x1, y1 + r, x1 + r, y2 - r, aCol);
+        Rect(x2 - r, y1 + r, x2, y2 - r, aCol);
+        AaPath path;
+        TInt R = Fx(r);
+        TInt cx[4] = { Fx(x1 + r), Fx(x2 - r), Fx(x2 - r), Fx(x1 + r) };
+        TInt cy[4] = { Fx(y1 + r), Fx(y1 + r), Fx(y2 - r), Fx(y2 - r) };
+        for (TInt k = 0; k < 4; k++)
+            {
+            // quarter disc: centre, then round from one side to the next
+            TInt q = (k + 2) & 3;          // top-left starts at the left (quarter 2)
+            path.moveTo(cx[k], cy[k]);
+            TInt step = r < 3 ? 16 : (r < 10 ? 8 : (r < 40 ? 4 : 2));
+            for (TInt a = q * 64; a <= q * 64 + 64; a += step)
+                path.lineTo(cx[k] + (TInt)(((TInt64)R * gl::aaCos(a) + 32768) >> 16),
+                            cy[k] + (TInt)(((TInt64)R * gl::aaSin(a) + 32768) >> 16));
+            path.close(1);
+            }
+        if (Fill(path, aCol)) return;
+        }
     iGc.SetPenStyle(CGraphicsContext::ESolidPen);
     iGc.SetPenSize(TSize(1, 1));
     iGc.SetPenColor(UiRgb(aCol));
@@ -114,6 +195,13 @@ void TUiPainter::Frame(TInt x1, TInt y1, TInt x2, TInt y2, TUint32 aCol)
 void TUiPainter::Circle(TInt cx, TInt cy, TInt r, TUint32 aCol)
     {
     if (r < 1) r = 1;
+    if (iTarget)
+        {
+        // same box as the gc's ellipse: 2r+1 pixels across
+        AaPath path;
+        path.addCircle(Fc(cx), Fc(cy), Fx(r) + gl::kAaOne / 2);
+        if (Fill(path, aCol)) return;
+        }
     iGc.SetPenStyle(CGraphicsContext::ESolidPen);
     iGc.SetPenSize(TSize(1, 1));
     iGc.SetPenColor(UiRgb(aCol));
@@ -124,6 +212,14 @@ void TUiPainter::Circle(TInt cx, TInt cy, TInt r, TUint32 aCol)
 
 void TUiPainter::Ring(TInt cx, TInt cy, TInt r, TUint32 aCol, TInt aW)
     {
+    if (aW < 1) aW = 1;
+    if (iTarget)
+        {
+        // the gc's pen sits across the circle's edge: half in, half out
+        AaPath path;
+        path.addRing(Fc(cx), Fc(cy), Fx(r) + gl::kAaOne / 2 + Fx(aW) / 2, Fx(aW));
+        if (Fill(path, aCol)) return;
+        }
     iGc.SetPenStyle(CGraphicsContext::ESolidPen);
     iGc.SetPenSize(TSize(aW, aW));
     iGc.SetPenColor(UiRgb(aCol));
@@ -134,6 +230,12 @@ void TUiPainter::Ring(TInt cx, TInt cy, TInt r, TUint32 aCol, TInt aW)
 
 void TUiPainter::Poly(const TPoint* aPts, TInt aN, TUint32 aCol)
     {
+    if (iTarget && aN <= 16)
+        {
+        TInt xy[32];
+        for (TInt i = 0; i < aN; i++) { xy[2 * i] = Fc(aPts[i].iX); xy[2 * i + 1] = Fc(aPts[i].iY); }
+        if (PolyF(xy, aN, aCol)) return;
+        }
     iGc.SetPenStyle(CGraphicsContext::ESolidPen);
     iGc.SetPenSize(TSize(1, 1));
     iGc.SetPenColor(UiRgb(aCol));
@@ -144,6 +246,12 @@ void TUiPainter::Poly(const TPoint* aPts, TInt aN, TUint32 aCol)
 
 void TUiPainter::Lines(const TPoint* aPts, TInt aN, TUint32 aCol, TInt aW)
     {
+    if (iTarget && aN <= 16)
+        {
+        TInt xy[32];
+        for (TInt i = 0; i < aN; i++) { xy[2 * i] = Fc(aPts[i].iX); xy[2 * i + 1] = Fc(aPts[i].iY); }
+        if (LinesF(xy, aN, aCol, Fx(Max(1, aW)))) return;
+        }
     iGc.SetPenStyle(CGraphicsContext::ESolidPen);
     iGc.SetPenSize(TSize(aW, aW));
     iGc.SetPenColor(UiRgb(aCol));
@@ -241,6 +349,17 @@ TInt TUiPainter::Wrap(const TDesC& aText, TInt x, TInt y, TInt aMaxW, TInt aSize
 // Icon shapes in 1/1000 of the half size h, as in pys60/ui.py icon().
 void TUiPainter::IconPoly(const TInt* aPm, TInt aN, TInt cx, TInt cy, TInt h, TUint32 aCol, TInt aDir)
     {
+    if (iTarget && aN <= 12)
+        {
+        // sub-pixel corners: the shape keeps its true proportions at small sizes
+        TInt xy[24];
+        for (TInt i = 0; i < aN; i++)
+            {
+            xy[2 * i] = Fc(cx) + aPm[2 * i] * h * gl::kAaOne / 1000;
+            xy[2 * i + 1] = Fc(cy) + aDir * aPm[2 * i + 1] * h * gl::kAaOne / 1000;
+            }
+        if (PolyF(xy, aN, aCol)) return;
+        }
     TPoint pts[12];
     for (TInt i = 0; i < aN && i < 12; i++)
         pts[i] = TPoint(cx + aPm[2 * i] * h / 1000, cy + aDir * aPm[2 * i + 1] * h / 1000);
@@ -249,6 +368,16 @@ void TUiPainter::IconPoly(const TInt* aPm, TInt aN, TInt cx, TInt cy, TInt h, TU
 
 void TUiPainter::IconLines(const TInt* aPm, TInt aN, TInt cx, TInt cy, TInt h, TUint32 aCol, TInt aW, TInt aDir)
     {
+    if (iTarget && aN <= 12)
+        {
+        TInt xy[24];
+        for (TInt i = 0; i < aN; i++)
+            {
+            xy[2 * i] = Fc(cx) + aPm[2 * i] * h * gl::kAaOne / 1000;
+            xy[2 * i + 1] = Fc(cy) + aDir * aPm[2 * i + 1] * h * gl::kAaOne / 1000;
+            }
+        if (LinesF(xy, aN, aCol, Fx(Max(1, aW)))) return;
+        }
     TPoint pts[12];
     for (TInt i = 0; i < aN && i < 12; i++)
         pts[i] = TPoint(cx + aPm[2 * i] * h / 1000, cy + aDir * aPm[2 * i + 1] * h / 1000);
