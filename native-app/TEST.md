@@ -45,11 +45,13 @@ If anything crashes or freezes, copy `E:\retrogallery_log.txt` off the phone and
 
 ## Video
 - [ ] 360p, 720p and 1080p MP4 files play smoothly with sound; volume keys work.
-- [ ] A wide video turns the screen sideways by itself and fills it; a tall one stays upright.
-- [ ] Tap shows and hides the top and bottom bars; they hide by themselves after 3 seconds.
-- [ ] Double tap switches between the whole picture and filling the screen; so does the frame button.
-- [ ] Volume keys show the volume level at the top; the speaker button mutes and unmutes.
-- [ ] Seek bar, pause and next video work; Back returns to the grid.
+- [ ] It opens upright like the Videos app: the video on top, the seek bar and buttons under it, the title, then your other videos with a thumbnail, length and size.
+- [ ] The seek bar, play/pause and the 10-second back and forward buttons work; left and right keys skip too.
+- [ ] Scrolling the list is smooth; tapping another video plays it and highlights it.
+- [ ] The full-screen button or a double tap on the video: a wide video turns sideways and fills the screen, a tall one stays upright.
+- [ ] In full screen a tap shows and hides the bars, they hide by themselves after 3 seconds, and a double tap switches between the whole picture and filling the screen.
+- [ ] Back in full screen returns to the list; Back again returns to the grid. Share shares the video.
+- [ ] Volume keys show the volume level; the speaker button mutes and unmutes.
 - [ ] An unsupported file shows a clear message, not a crash.
 
 ## General

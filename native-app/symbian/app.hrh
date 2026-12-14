@@ -1,5 +1,5 @@
 #ifndef RETROGALLERY_HRH
 #define RETROGALLERY_HRH
 // Bump on every change that reaches a build (build.sh and pack_sis.sh read it).
-#define RG_VERSION "0.2.0"
+#define RG_VERSION "0.2.1"
 #endif

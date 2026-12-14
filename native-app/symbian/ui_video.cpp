@@ -12,11 +12,18 @@ const TRgb KBg(0x000000);
 const TInt KTickUs = 500000;
 const TInt KBarsTicks = 6;          // 3 s
 const TInt KVolTicks = 4;           // 2 s
-const TInt KTopH = 56;              // top bar: back, title, rotate, share
-const TInt KBotH = 124;             // bottom bar: times + seek bar, then the buttons
+const TInt KTopH = 56;              // full screen top bar: back, title, rotate, share
+const TInt KBotH = 124;             // full screen bottom bar: times + seek bar, then the buttons
+const TInt KCtrlH = 104;            // upright: seek row and buttons under the video
+const TInt KInfoH = 58;             // upright: title of the video playing
+const TInt KRowH = 72;              // upright: one video in the list
+const TInt KToolH = 56;             // upright: Back and Share
+const TInt KThumbW = 80, KThumbH = 56;
 const TUint32 KVBar = 0x0A0A0A;
+const TUint32 KVPanel = 0x141416;
 const TUint32 KVTrack = 0x48484A;
 const TInt64 KDoubleTapUs = 350000;
+const TInt KSkipMs = 10000;
 
 CVideoScreen* CVideoScreen::NewL(MVideoScreenObserver& aObs)
 {
@@ -28,11 +35,12 @@ CVideoScreen* CVideoScreen::NewL(MVideoScreenObserver& aObs)
 }
 
 CVideoScreen::CVideoScreen(MVideoScreenObserver& aObs)
-    : iObs(aObs), iVp(NULL), iTick(NULL), iState(EIdle), iShown(EFalse), iLandscape(EFalse),
-      iUserTurned(EFalse), iFill(EFalse), iMuted(EFalse), iVolTicks(0), iLastTapUs(0),
+    : iObs(aObs), iVp(NULL), iTick(NULL), iState(EIdle), iShown(EFalse), iLandscape(EFalse), iFull(EFalse),
+      iFill(EFalse), iMuted(EFalse), iVolTicks(0), iLastTapUs(0),
       iCanvas(NULL), iFonts(NULL), iBars(ETrue),
       iBarsTicks(0), iStartMs(0), iPosMs(0), iDurMs(0), iVolStep(5), iPermille(-1), iDown(EBtnNone),
-      iSeeking(EFalse), iSeekMs(0), iBaseMs(0), iTotalMs(0), iLastWin(ETrue), iStream(EFalse)
+      iSeeking(EFalse), iSeekMs(0), iBaseMs(0), iTotalMs(0), iLastWin(ETrue), iStream(EFalse),
+      iListScroll(0), iListDown(EFalse), iListMoved(EFalse), iListDownY(0), iListStart(0), iListPress(-1)
 {
 }
 
@@ -95,6 +103,7 @@ void CVideoScreen::ShowL(const TDesC& aTitle, const TDesC& aSub)
         LogLine("video: screen shown");
     }
     Layout();
+    ScrollToCurrent();
     DrawDeferred();
 }
 
@@ -104,8 +113,8 @@ void CVideoScreen::Hide()
     CloseVideo();
     iState = EIdle;
     iTick->Cancel();
+    iFull = EFalse;
     if (iLandscape) SetLandscape(EFalse);
-    iUserTurned = EFalse;
     MakeVisible(EFalse);
     iEikonEnv->EikAppUi()->RemoveFromStack(this);
     iShown = EFalse;
@@ -125,19 +134,6 @@ void CVideoScreen::SetMessage(const TDesC& aText)
     iMsg.Copy(aText.Left(iMsg.MaxLength()));
     iPermille = -1;
     DrawDeferred();
-}
-
-void CVideoScreen::SetLandscape(TBool aOn)
-{
-    if (aOn == iLandscape) return;
-    iLandscape = aOn;
-    CAknAppUi* ui = static_cast<CAknAppUi*>(iEikonEnv->EikAppUi());
-    TRAPD(err, ui->SetOrientationL(aOn ? CAknAppUiBase::EAppUiOrientationLandscape
-                                       : CAknAppUiBase::EAppUiOrientationPortrait));
-    LogF("video: %s (%d)", aOn ? "landscape" : "portrait", err);
-    if (err != KErrNone) iLandscape = !aOn;
-    ShowBars(ETrue);
-    SetExtentToWholeScreen();       // SizeChanged lays out and places the video
 }
 
 // ------------------------------------------------------------------ player
@@ -202,10 +198,10 @@ void CVideoScreen::MvpuoPrepareComplete(TInt aError)
     LogF("video: frame %dx%d, %d ms", iFrame.iWidth, iFrame.iHeight, iDurMs);
     iState = EReady;                            // before the volume and the window: both need it
     ApplyVolume();
-    // like the phone's player: a landscape video turns the screen, a portrait one keeps it
-    if (!iUserTurned && iFrame.iWidth > 0 && iFrame.iHeight > 0)
-        SetLandscape(iFrame.iWidth > iFrame.iHeight);
+    // like the phone's Videos app: it starts in the pane at the top; the full-screen
+    // button or a double tap turns the screen
     PlaceVideo();
+    DrawDeferred();
     if (iStartMs > 0) TRAP_IGNORE(iVp->SetPositionL(TTimeIntervalMicroSeconds((TInt64)iStartMs * 1000)));
     iPosMs = iStartMs;
     Resume();
@@ -337,29 +333,77 @@ void CVideoScreen::Layout()
     TSize s = Size();
     TInt w = s.iWidth, h = s.iHeight;
     if (w <= 0 || h <= 0) return;
-    // the same overlay layout in both orientations
-    iVideoArea = TRect(0, 0, w, h);
-    iTopBar = TRect(0, 0, w, KTopH);
-    iBottomBar = TRect(0, h - KBotH, w, h);
-    iSeek = TRect(80, h - KBotH + 4, w - 80, h - KBotH + 52);
     for (TInt i = 0; i < EBtnCount; i++) iBtn[i] = TRect();
-    iBtn[EBtnBack] = TRect(0, 0, 60, KTopH);
-    iBtn[EBtnMenu] = TRect(w - 60, 0, w, KTopH);
-    iBtn[EBtnRotate] = TRect(w - 120, 0, w - 60, KTopH);
-    TInt by = h - 68, cx = w / 2;
-    iBtn[EBtnPlay] = TRect(cx - 40, by, cx + 40, by + 64);
-    iBtn[EBtnNext] = TRect(cx + 56, by, cx + 124, by + 64);
-    iBtn[EBtnMute] = TRect(8, by, 76, by + 64);
-    iBtn[EBtnAspect] = TRect(w - 76, by, w - 8, by + 64);
-    // the frame in the screen: whole (fit) or filling it (zoom), aspect kept
+    iTopBar = iBottomBar = iCtrl = iInfo = iList = iToolbar = TRect();
+    if (!iFull) {
+        // upright, like the Videos app: the video pane takes the picture's shape
+        TInt ph = w * 9 / 16;
+        if (iFrame.iWidth > 0 && iFrame.iHeight > 0)
+            ph = (TInt)((TInt64)w * iFrame.iHeight / iFrame.iWidth);
+        ph = Max(w * 9 / 16, Min(ph, w * 3 / 4)); // a tall video: 4:3 pane at most, the list stays in view
+        iVideoArea = TRect(0, 0, w, ph);
+        iCtrl = TRect(0, ph, w, ph + KCtrlH);
+        iInfo = TRect(0, iCtrl.iBr.iY, w, iCtrl.iBr.iY + KInfoH);
+        iToolbar = TRect(0, h - KToolH, w, h);
+        iList = TRect(0, iInfo.iBr.iY, w, iToolbar.iTl.iY);
+        iSeek = TRect(66, ph + 6, w - 66, ph + 44);
+        TInt by = ph + 46, cx = w / 2;
+        iBtn[EBtnPlay] = TRect(cx - 36, by, cx + 36, by + 54);
+        iBtn[EBtnRew] = TRect(cx - 112, by, cx - 44, by + 54);
+        iBtn[EBtnFwd] = TRect(cx + 44, by, cx + 112, by + 54);
+        iBtn[EBtnMute] = TRect(4, by, 64, by + 54);
+        iBtn[EBtnRotate] = TRect(w - 64, by, w - 4, by + 54);
+        iBtn[EBtnBack] = TRect(0, iToolbar.iTl.iY, 72, h);
+        iBtn[EBtnMenu] = TRect(w - 72, iToolbar.iTl.iY, w, h);
+    } else {
+        // full screen: the video fills it, the bars come and go over it
+        iVideoArea = TRect(0, 0, w, h);
+        iTopBar = TRect(0, 0, w, KTopH);
+        iBottomBar = TRect(0, h - KBotH, w, h);
+        iSeek = TRect(80, h - KBotH + 4, w - 80, h - KBotH + 52);
+        iBtn[EBtnBack] = TRect(0, 0, 60, KTopH);
+        iBtn[EBtnMenu] = TRect(w - 60, 0, w, KTopH);
+        TInt by = h - 68, cx = w / 2;
+        if (w >= 500) {
+            iBtn[EBtnPlay] = TRect(cx - 40, by, cx + 40, by + 64);
+            iBtn[EBtnRew] = TRect(cx - 124, by, cx - 56, by + 64);
+            iBtn[EBtnFwd] = TRect(cx + 56, by, cx + 124, by + 64);
+            iBtn[EBtnMute] = TRect(8, by, 76, by + 64);
+            iBtn[EBtnAspect] = TRect(w - 152, by, w - 84, by + 64);
+            iBtn[EBtnRotate] = TRect(w - 76, by, w - 8, by + 64);
+        } else {
+            // a tall video full screen, upright: five across, fit / fill in the top bar
+            TInt k[5] = { EBtnMute, EBtnRew, EBtnPlay, EBtnFwd, EBtnRotate };
+            for (TInt i = 0; i < 5; i++) {
+                TInt c = w * (2 * i + 1) / 10;
+                iBtn[k[i]] = TRect(c - 32, by, c + 32, by + 64);
+            }
+            iBtn[EBtnAspect] = TRect(w - 116, 0, w - 60, KTopH);
+        }
+    }
+    // the frame in its area: whole (fit) or, full screen only, filling it; aspect kept
     iVideoRect = iVideoArea;
     if (iFrame.iWidth > 0 && iFrame.iHeight > 0) {
+        TBool fill = iFill && iFull;
         TInt aw = iVideoArea.Width(), ah = iVideoArea.Height();
         TInt fw = aw, fh = (TInt)((TInt64)aw * iFrame.iHeight / iFrame.iWidth);
-        if (iFill ? fh < ah : fh > ah) { fh = ah; fw = (TInt)((TInt64)ah * iFrame.iWidth / iFrame.iHeight); }
+        if (fill ? fh < ah : fh > ah) { fh = ah; fw = (TInt)((TInt64)ah * iFrame.iWidth / iFrame.iHeight); }
         TPoint tl(iVideoArea.iTl.iX + (aw - fw) / 2, iVideoArea.iTl.iY + (ah - fh) / 2);
         iVideoRect = TRect(tl, TSize(fw, fh));
     }
+    iListScroll = Max(0, Min(iListScroll, ListMax()));
+}
+
+TRect CVideoScreen::VisibleVideo() const
+{
+    if (!Video()) return TRect();
+    TRect v(iVideoRect);
+    v.Intersection(iVideoArea);
+    if (iFull && iBars) {
+        TRect band(0, iTopBar.iBr.iY, Size().iWidth, iBottomBar.iTl.iY);
+        v.Intersection(band);
+    }
+    return v;
 }
 
 void CVideoScreen::PlaceVideo()
@@ -369,16 +413,8 @@ void CVideoScreen::PlaceVideo()
     TPoint off = PositionRelativeToScreen();
     TRect win(iVideoRect);
     win.Move(off);
-    TRect clip(win);
-    TRect screen(iVideoArea);
-    screen.Move(off);
-    clip.Intersection(screen);                  // zoomed: the picture is larger than the screen
-    if (iBars) {
-        // keep the bars free: the video is clipped to the band between them
-        TRect band(0, iTopBar.iBr.iY, Size().iWidth, iBottomBar.iTl.iY);
-        band.Move(off);
-        clip.Intersection(band);
-    }
+    TRect clip(VisibleVideo());
+    clip.Move(off);
     CCoeEnv* env = CCoeEnv::Static();
     TRAPD(err, iVp->SetDisplayWindowL(env->WsSession(), *env->ScreenDevice(), Window(), win, clip));
     if (iFrame.iWidth > 0 && iFrame.iHeight > 0) {
@@ -393,10 +429,61 @@ void CVideoScreen::PlaceVideo()
 void CVideoScreen::ShowBars(TBool aOn)
 {
     iBarsTicks = KBarsTicks;
+    if (!iFull) aOn = ETrue;               // upright, the controls always show
     if (aOn == iBars) return;
     iBars = aOn;
     PlaceVideo();
     DrawDeferred();
+}
+
+void CVideoScreen::SetLandscape(TBool aOn)
+{
+    if (aOn == iLandscape) return;
+    iLandscape = aOn;
+    CAknAppUi* ui = static_cast<CAknAppUi*>(iEikonEnv->EikAppUi());
+    TRAPD(err, ui->SetOrientationL(aOn ? CAknAppUiBase::EAppUiOrientationLandscape
+                                       : CAknAppUiBase::EAppUiOrientationPortrait));
+    LogF("video: %s (%d)", aOn ? "landscape" : "portrait", err);
+    if (err != KErrNone) iLandscape = !aOn;
+}
+
+// full screen: a wide video turns the screen sideways, a tall one stays upright
+void CVideoScreen::SetFull(TBool aOn)
+{
+    if (aOn == iFull) return;
+    iFull = aOn;
+    TBool wide = iFrame.iWidth <= 0 || iFrame.iWidth >= iFrame.iHeight;
+    SetLandscape(aOn && wide);
+    iBars = ETrue;
+    iBarsTicks = KBarsTicks;
+    SetExtentToWholeScreen();       // SizeChanged lays out and places the video
+    Layout();
+    PlaceVideo();
+    DrawDeferred();
+}
+
+// ------------------------------------------------------------------ list
+TInt CVideoScreen::ListMax() const
+{
+    if (iList.IsEmpty()) return 0;
+    return Max(0, iObs.VideoCount() * KRowH - iList.Height());
+}
+
+TInt CVideoScreen::ListRowAt(const TPoint& aPt) const
+{
+    if (iFull || !iList.Contains(aPt)) return -1;
+    TInt i = (aPt.iY - iList.iTl.iY + iListScroll) / KRowH;
+    return i < iObs.VideoCount() ? i : -1;
+}
+
+void CVideoScreen::ScrollToCurrent()
+{
+    TInt cur = iObs.VideoCurrent();
+    if (cur < 0 || iList.IsEmpty()) return;
+    TInt top = cur * KRowH, bottom = top + KRowH;
+    if (top < iListScroll) iListScroll = top;
+    else if (bottom > iListScroll + iList.Height()) iListScroll = bottom - iList.Height();
+    iListScroll = Max(0, Min(iListScroll, ListMax()));
 }
 
 // ------------------------------------------------------------------ clock
@@ -413,7 +500,7 @@ void CVideoScreen::Tick()
         if (iStream) iObs.VideoPosition(iBaseMs + iPosMs);
     }
     if (iVolTicks > 0 && --iVolTicks == 0) DrawDeferred();
-    if (iBars && iState == EPlaying && !iSeeking && iDown == EBtnNone && iVolTicks == 0) {
+    if (iFull && iBars && iState == EPlaying && !iSeeking && iDown == EBtnNone && iVolTicks == 0) {
         if (--iBarsTicks <= 0) ShowBars(EFalse);
     }
     if ((iState == EPlaying && iBars) || iSeeking) DrawDeferred();
@@ -434,7 +521,7 @@ TBool CVideoScreen::HitSeek(const TPoint& aPt) const
 {
     if (TotalMs() <= 0 || !iBars) return EFalse;
     TRect r(iSeek);
-    r.Grow(40, 8);
+    r.Grow(40, 6);
     return r.Contains(aPt);
 }
 
@@ -449,16 +536,32 @@ void CVideoScreen::HandlePointerEventL(const TPointerEvent& aEvent)
     TPoint pt = aEvent.iPosition;
     switch (aEvent.iType) {
     case TPointerEvent::EButton1Down:
+        iListDown = EFalse;
+        iListPress = -1;
         iDown = HitButton(pt);
         if (iDown == EBtnNone && HitSeek(pt) && (iVp || iStream)) {
             iSeeking = ETrue;
             iSeekMs = SeekMsAt(pt.iX);
+        } else if (iDown == EBtnNone && !iFull && iList.Contains(pt)) {
+            iListDown = ETrue;
+            iListMoved = EFalse;
+            iListDownY = pt.iY;
+            iListStart = iListScroll;
+            iListPress = ListRowAt(pt);
         }
         iBarsTicks = KBarsTicks;
         DrawDeferred();
         break;
     case TPointerEvent::EDrag:
         if (iSeeking) { iSeekMs = SeekMsAt(pt.iX); DrawDeferred(); }
+        else if (iListDown) {
+            TInt dy = pt.iY - iListDownY;
+            if (!iListMoved && Abs(dy) > 8) { iListMoved = ETrue; iListPress = -1; }
+            if (iListMoved) {
+                iListScroll = Max(0, Min(iListStart - dy, ListMax()));
+                DrawDeferred();
+            }
+        }
         break;
     case TPointerEvent::EButton1Up:
         if (iSeeking) {
@@ -466,27 +569,36 @@ void CVideoScreen::HandlePointerEventL(const TPointerEvent& aEvent)
             iSeekMs = SeekMsAt(pt.iX);
             SeekTo(iSeekMs);
             DrawDeferred();
+        } else if (iListDown) {
+            iListDown = EFalse;
+            TInt row = iListPress;
+            iListPress = -1;
+            DrawDeferred();
+            if (!iListMoved && row >= 0 && ListRowAt(pt) == row && row != iObs.VideoCurrent())
+                iObs.VideoPick(row);
         } else if (iDown != EBtnNone) {
             TInt b = iDown;
             iDown = EBtnNone;
             DrawDeferred();
             if (HitButton(pt) == b) Press(b);
-        } else {
+        } else if (iVideoArea.Contains(pt)) {
             TTime now;
             now.UniversalTime();
             TInt64 us = now.Int64();
-            TBool onBar = iBars && (iTopBar.Contains(pt) || iBottomBar.Contains(pt));
-            if (!onBar && iLastTapUs && us - iLastTapUs < KDoubleTapUs) {
-                // double tap: whole picture <-> fill the screen (the first tap's
-                // show/hide of the bars is undone)
+            TBool onBar = iFull && iBars && (iTopBar.Contains(pt) || iBottomBar.Contains(pt));
+            if (onBar) break;
+            if (iLastTapUs && us - iLastTapUs < KDoubleTapUs) {
                 iLastTapUs = 0;
+                if (!iFull) { SetFull(ETrue); break; }        // upright: to full screen
+                // full screen: whole picture <-> fill the screen (the first tap's
+                // show/hide of the bars is undone)
                 iFill = !iFill;
                 ShowBars(!iBars);
                 PlaceVideo();
                 DrawDeferred();
-            } else if (!onBar) {
+            } else {
                 iLastTapUs = us;
-                ShowBars(!iBars);
+                if (iFull) ShowBars(!iBars);
             }
         }
         break;
@@ -520,13 +632,27 @@ void CVideoScreen::SeekTo(TInt aMs)
     iObs.VideoSeek(aMs);
 }
 
+void CVideoScreen::Skip(TInt aMs)
+{
+    TInt dur = TotalMs();
+    if (dur <= 0 || (!iVp && !iStream)) return;
+    TInt to = Max(0, Min(iBaseMs + iPosMs + aMs, dur - 500));
+    SeekTo(to);
+    DrawDeferred();
+}
+
 void CVideoScreen::Press(TInt aBtn)
 {
     switch (aBtn) {
-    case EBtnBack: iObs.VideoBack(); break;
+    case EBtnBack:
+        if (iFull) SetFull(EFalse);            // full screen: back to the list first
+        else iObs.VideoBack();
+        break;
     case EBtnPlay: TogglePlay(); break;
     case EBtnNext: iObs.VideoNext(); break;
-    case EBtnRotate: iUserTurned = ETrue; SetLandscape(!iLandscape); break;
+    case EBtnRew: Skip(-KSkipMs); break;
+    case EBtnFwd: Skip(KSkipMs); break;
+    case EBtnRotate: SetFull(!iFull); break;
     case EBtnMenu: iObs.VideoMenu(); break;
     case EBtnMute: iMuted = !iMuted; ApplyVolume(); iVolTicks = KVolTicks; DrawDeferred(); break;
     case EBtnAspect: iFill = !iFill; PlaceVideo(); DrawDeferred(); break;
@@ -542,12 +668,14 @@ TKeyResponse CVideoScreen::OfferKeyEventL(const TKeyEvent& aKey, TEventCode aTyp
     case EKeyEscape:
     case EKeyBackspace:
     case EKeyDevice1:           // right softkey
-        iObs.VideoBack();
+        Press(EBtnBack);
         break;
     case EKeyDevice3:
         TogglePlay();
         ShowBars(ETrue);
         break;
+    case EKeyLeftArrow: Skip(-KSkipMs); break;
+    case EKeyRightArrow: Skip(KSkipMs); break;
     default:
         break;
     }
@@ -590,45 +718,170 @@ static void Speaker(TUiPainter& aP, TInt cx, TInt cy, TBool aOn, TInt aLevel, TU
     }
 }
 
-void CVideoScreen::PaintControls(TBool aVideo) const
+// two triangles pointing left (rewind) or right (forward)
+static void Skipper(TUiPainter& aP, TInt cx, TInt cy, TInt aDir, TUint32 aCol)
 {
-    CFbsBitGc& gc = iCanvas->Gc();
-    TUiPainter p(gc, *iFonts, 360);
-    p.SetTarget(iCanvas->Bitmap());
-    TInt w = Size().iWidth, h = Size().iHeight;
-    TInt dur = TotalMs();
-    if (!aVideo) {
-        // nothing playing yet (or it failed): a calm black screen with the note
-        p.Rect(0, 0, w, h, 0x000000);
-        TInt cy = h / 2;
-        if (iMsg.Length()) {
-            TUint32 col = iState == EFailed ? KUiErr : KUiSub;
-            TInt lines = p.Wrap(iMsg, 24, 0, w - 48, 15, col, 3, EFalse, 0, EFalse);
-            p.Wrap(iMsg, 24, cy - lines * 20 / 2, w - 48, 15, col, 3, EFalse, 0, ETrue);
-        } else if (iState == EOpening || iState == EFetching) {
-            p.Ring(w / 2, cy, 18, 0x3A3A3C, 3);          // a quiet spinner-like ring
-        }
-        if (iPermille >= 0) {
-            TInt x0 = 60, x1 = w - 60;
-            p.RRect(x0, cy + 30, x1, cy + 34, 2, KVTrack);
-            p.RRect(x0, cy + 30, x0 + (x1 - x0) * Min(iPermille, 1000) / 1000, cy + 34, 2, KUiAcc);
-        }
+    for (TInt k = 0; k < 2; k++) {
+        TInt x = cx + aDir * (k == 0 ? -6 : 6);
+        TPoint t[3] = { TPoint(x - aDir * 6, cy - 8), TPoint(x + aDir * 6, cy), TPoint(x - aDir * 6, cy + 8) };
+        aP.Poly(t, 3, aCol);
     }
-    if (!iBars && aVideo) return;
+}
+
+// four corners: an open frame (go full screen) or corners turned in (leave it)
+static void Corners(TUiPainter& aP, TInt cx, TInt cy, TBool aIn, TUint32 aCol)
+{
+    const TInt d = 11, l = 6;
+    for (TInt sx = -1; sx <= 1; sx += 2)
+        for (TInt sy = -1; sy <= 1; sy += 2) {
+            if (!aIn) {
+                TInt x = cx + sx * d, y = cy + sy * d;
+                TPoint c[3] = { TPoint(x, y - sy * l), TPoint(x, y), TPoint(x - sx * l, y) };
+                aP.Lines(c, 3, aCol, 2);
+            } else {
+                TInt x = cx + sx * (d - l), y = cy + sy * (d - l);
+                TPoint c[3] = { TPoint(x, y + sy * l), TPoint(x, y), TPoint(x + sx * l, y) };
+                aP.Lines(c, 3, aCol, 2);
+            }
+        }
+}
+
+void CVideoScreen::PaintSeek(TUiPainter& p) const
+{
+    TInt dur = TotalMs();
+    TInt ty = iSeek.Center().iY;
+    TInt x0 = iSeek.iTl.iX, x1 = iSeek.iBr.iX;
+    TInt pos = iSeeking ? iSeekMs : iBaseMs + iPosMs;
+    pos = dur > 0 ? Max(0, Min(pos, dur)) : 0;
+    TInt xp = dur > 0 ? x0 + (TInt)((TInt64)(x1 - x0) * pos / dur) : x0;
+    p.RRect(x0, ty - 2, x1, ty + 2, 2, KVTrack);
+    if (xp > x0 + 1) p.RRect(x0, ty - 2, xp, ty + 2, 2, KUiAcc);
+    if (dur > 0) p.Circle(xp, ty, iSeeking ? 11 : 8, KUiFg);
+    TBuf<20> a, b;
+    Time(pos, a);
+    Time(dur, b);
+    p.Text(x0 - 12 - p.Width(a, 14), ty - 9, a, KUiFg, 14);
+    p.Text(x1 + 12, ty - 9, b, KUiSub, 14);
+}
+
+void CVideoScreen::PaintMessage(TUiPainter& p, const TRect& aBox) const
+{
+    TInt cy = aBox.Center().iY;
+    TInt w = aBox.Width();
+    if (iMsg.Length()) {
+        TUint32 col = iState == EFailed ? KUiErr : KUiSub;
+        TInt lines = p.Wrap(iMsg, aBox.iTl.iX + 24, 0, w - 48, 15, col, 3, EFalse, 0, EFalse);
+        p.Wrap(iMsg, aBox.iTl.iX + 24, cy - lines * 20 / 2, w - 48, 15, col, 3, EFalse, 0, ETrue);
+    } else if (iState == EOpening || iState == EFetching) {
+        p.Ring(aBox.Center().iX, cy, 18, 0x3A3A3C, 3);
+    }
+    if (iPermille >= 0) {
+        TInt x0 = aBox.iTl.iX + 60, x1 = aBox.iBr.iX - 60;
+        p.RRect(x0, cy + 30, x1, cy + 34, 2, KVTrack);
+        p.RRect(x0, cy + 30, x0 + (x1 - x0) * Min(iPermille, 1000) / 1000, cy + 34, 2, KUiAcc);
+    }
+}
+
+void CVideoScreen::PaintDocked(TUiPainter& p, TBool aVideo) const
+{
+    TInt w = Size().iWidth, h = Size().iHeight;
+    // the video pane (black; the player draws inside it)
+    p.Rect(0, 0, w, iVideoArea.iBr.iY, 0x000000);
+    if (!aVideo) PaintMessage(p, iVideoArea);
+    // controls under the video
+    p.Rect(iCtrl.iTl.iX, iCtrl.iTl.iY, iCtrl.iBr.iX, iCtrl.iBr.iY, KVPanel);
+    PaintSeek(p);
+    TPoint c = iBtn[EBtnPlay].Center();
+    TUint32 pc = iDown == EBtnPlay ? KUiAcc : KUiFg;
+    p.Circle(c.iX, c.iY, 24, iDown == EBtnPlay ? 0x2C3E5C : 0x26262A);
+    if (iState == EPlaying) p.Icon(EIcPause, c.iX, c.iY, 20, pc);
+    else p.Icon(EIcPlay, c.iX + 2, c.iY, 20, pc);
+    TPoint r = iBtn[EBtnRew].Center();
+    Skipper(p, r.iX, r.iY, -1, iDown == EBtnRew ? KUiAcc : KUiFg);
+    TPoint f = iBtn[EBtnFwd].Center();
+    Skipper(p, f.iX, f.iY, 1, iDown == EBtnFwd ? KUiAcc : KUiFg);
+    TPoint m = iBtn[EBtnMute].Center();
+    Speaker(p, m.iX + 2, m.iY, !iMuted, iVolStep, iDown == EBtnMute ? KUiAcc : KUiSub);
+    TPoint o = iBtn[EBtnRotate].Center();
+    Corners(p, o.iX, o.iY, EFalse, iDown == EBtnRotate ? KUiAcc : KUiSub);
+    // what is playing (or the volume while the keys are used)
+    TInt iy = iInfo.iTl.iY;
+    p.Rect(0, iy, w, iInfo.iBr.iY, 0x000000);
+    if (iVolTicks > 0) {
+        Speaker(p, 30, iy + KInfoH / 2, !iMuted, iVolStep, KUiFg);
+        TInt x = 60;
+        for (TInt i = 0; i < 10; i++) {
+            TInt bh = 6 + i * 2;
+            p.RRect(x + i * 14, iy + KInfoH / 2 + 10 - bh, x + i * 14 + 9, iy + KInfoH / 2 + 10, 2,
+                    (!iMuted && i < iVolStep) ? KUiAcc : KVTrack);
+        }
+    } else {
+        p.TextFit(16, iy + 8, iTitle, KUiFg, 18, w - 32, ETrue);
+        TBool err = aVideo && iMsg.Length() && iState == EFailed;
+        const TDesC& sub = (aVideo && iMsg.Length()) ? static_cast<const TDesC&>(iMsg) : static_cast<const TDesC&>(iSub);
+        p.TextFit(16, iy + 33, sub, err ? KUiErr : KUiSub, 13, w - 32);
+    }
+    p.Rect(0, iInfo.iBr.iY - 1, w, iInfo.iBr.iY, KUiLine);
+    // the other videos
+    TInt n = iObs.VideoCount(), cur = iObs.VideoCurrent();
+    p.SetClip(iList);
+    p.Rect(0, iList.iTl.iY, w, iList.iBr.iY, 0x000000);
+    TInt first = iListScroll / KRowH;
+    TBuf<128> name;
+    TBuf<64> sub;
+    for (TInt i = first; i < n; i++) {
+        TInt y = iList.iTl.iY + i * KRowH - iListScroll;
+        if (y >= iList.iBr.iY) break;
+        if (i == cur) p.Rect(0, y, w, y + KRowH, KUiTint);
+        else if (i == iListPress) p.Rect(0, y, w, y + KRowH, 0x1C1C1E);
+        TInt tx = 12, ty = y + (KRowH - KThumbH) / 2;
+        CFbsBitmap* t = iObs.VideoThumb(i, KThumbW);
+        if (t) {
+            // the square thumbnail's middle band, at its own size: sharp
+            TSize ts = t->SizeInPixels();
+            TInt sy = Max(0, (ts.iHeight - KThumbH) / 2);
+            p.Gc().BitBlt(TPoint(tx, ty), t, TRect(TPoint(0, sy), TSize(Min(ts.iWidth, KThumbW), Min(ts.iHeight, KThumbH))));
+        } else {
+            p.RRect(tx, ty, tx + KThumbW, ty + KThumbH, 4, KUiCell);
+        }
+        iObs.VideoRow(i, name, sub);
+        TInt lx = tx + KThumbW + 14, lw = w - lx - 12;
+        p.TextFit(lx, y + 14, name, i == cur ? KUiAcc : KUiFg, 17, lw, i == cur);
+        TBuf<80> line;
+        if (i == cur) line.Copy(iState == EPlaying ? _L("Playing, ") : _L("Paused, "));
+        line.Append(sub.Left(line.MaxLength() - line.Length()));
+        p.TextFit(lx, y + 39, line, KUiSub, 13, lw);
+        p.Rect(lx, y + KRowH - 1, w, y + KRowH, KUiLine);
+    }
+    if (n == 0) p.TextCentre(w / 2, iList.iTl.iY + 24, _L("No other videos"), KUiDim, 14);
+    p.NoClip();
+    // toolbar: Back and Share
+    p.Rect(0, iToolbar.iTl.iY, w, h, KVPanel);
+    p.Rect(0, iToolbar.iTl.iY, w, iToolbar.iTl.iY + 1, KUiLine);
+    TPoint b = iBtn[EBtnBack].Center();
+    p.Icon(EIcBack, b.iX, b.iY, 22, iDown == EBtnBack ? KUiAcc : KUiFg);
+    TPoint s = iBtn[EBtnMenu].Center();
+    p.Icon(EIcShare, s.iX, s.iY, 22, iDown == EBtnMenu ? KUiAcc : KUiFg);
+}
+
+void CVideoScreen::PaintFull(TUiPainter& p, TBool aVideo) const
+{
+    TInt w = Size().iWidth, h = Size().iHeight;
+    p.Rect(0, 0, w, h, 0x000000);
+    if (!aVideo) PaintMessage(p, TRect(0, 0, w, h));
+    if (!iBars) return;
     // top bar
     p.Rect(0, 0, w, KTopH, KVBar);
     p.Icon(EIcBack, 30, KTopH / 2, 22, iDown == EBtnBack ? KUiAcc : KUiFg);
-    p.Icon(EIcRotate, w - 90, KTopH / 2, 24, iDown == EBtnRotate ? KUiAcc : KUiFg);
     p.Icon(EIcShare, w - 30, KTopH / 2, 22, iDown == EBtnMenu ? KUiAcc : KUiFg);
-    TInt tx = 64, tw = w - 120 - tx - 8;
+    TInt tx = 64, tw = (iBtn[EBtnAspect].iTl.iY < KTopH ? iBtn[EBtnAspect].iTl.iX : w - 64) - tx - 4;
     if (iVolTicks > 0) {
-        // volume: speaker and ten steps
         Speaker(p, tx + 14, KTopH / 2, !iMuted, iVolStep, KUiFg);
         TInt x = tx + 40;
         for (TInt i = 0; i < 10; i++) {
             TInt bh = 6 + i * 2;
-            p.RRect(x + i * 12, KTopH / 2 + 11 - bh, x + i * 12 + 8, KTopH / 2 + 11, 2,
-                    (!iMuted && i < iVolStep) ? KUiFg : KVTrack);
+            p.RRect(x + i * 11, KTopH / 2 + 11 - bh, x + i * 11 + 7, KTopH / 2 + 11, 2,
+                    (!iMuted && i < iVolStep) ? KUiAcc : KVTrack);
         }
     } else {
         p.TextFit(tx, 8, iTitle, KUiFg, 17, tw, ETrue);
@@ -636,48 +889,44 @@ void CVideoScreen::PaintControls(TBool aVideo) const
         p.TextFit(tx, 31, sub, (aVideo && iMsg.Length() && iState == EFailed) ? KUiErr : KUiSub, 13, tw);
     }
     // bottom bar
-    TInt by = h - KBotH;
-    p.Rect(0, by, w, h, KVBar);
-    if (dur > 0) {
-        TInt pos = iSeeking ? iSeekMs : iBaseMs + iPosMs;
-        pos = Max(0, Min(pos, dur));
-        TInt ty = iSeek.Center().iY;
-        TInt x0 = iSeek.iTl.iX, x1 = iSeek.iBr.iX;
-        TInt xp = x0 + (TInt)((TInt64)(x1 - x0) * pos / dur);
-        p.RRect(x0, ty - 2, x1, ty + 2, 2, KVTrack);
-        if (xp > x0 + 1) p.RRect(x0, ty - 2, xp, ty + 2, 2, KUiAcc);
-        p.Circle(xp, ty, iSeeking ? 10 : 7, KUiFg);
-        TBuf<20> a, b;
-        Time(pos, a);
-        Time(dur, b);
-        p.Text(12, ty - 9, a, KUiFg, 14);
-        p.Text(w - 12 - p.Width(b, 14), ty - 9, b, KUiSub, 14);
-    }
-    // buttons: mute, play / pause (large), next, fit / fill
+    p.Rect(0, h - KBotH, w, h, KVBar);
+    if (TotalMs() > 0) PaintSeek(p);
     TPoint c = iBtn[EBtnPlay].Center();
     TUint32 pc = iDown == EBtnPlay ? KUiAcc : KUiFg;
-    p.Ring(c.iX, c.iY, 26, pc, 2);
+    p.Circle(c.iX, c.iY, 26, iDown == EBtnPlay ? 0x2C3E5C : 0x26262A);
     if (iState == EPlaying) p.Icon(EIcPause, c.iX, c.iY, 22, pc);
     else p.Icon(EIcPlay, c.iX + 2, c.iY, 22, pc);
-    TPoint n = iBtn[EBtnNext].Center();
-    p.Icon(EIcNext, n.iX, n.iY, 20, iDown == EBtnNext ? KUiAcc : KUiFg);
+    TPoint r = iBtn[EBtnRew].Center();
+    Skipper(p, r.iX, r.iY, -1, iDown == EBtnRew ? KUiAcc : KUiFg);
+    TPoint f = iBtn[EBtnFwd].Center();
+    Skipper(p, f.iX, f.iY, 1, iDown == EBtnFwd ? KUiAcc : KUiFg);
     TPoint m = iBtn[EBtnMute].Center();
     Speaker(p, m.iX, m.iY, !iMuted, iVolStep, iDown == EBtnMute ? KUiAcc : KUiFg);
-    TPoint f = iBtn[EBtnAspect].Center();
+    TPoint a = iBtn[EBtnAspect].Center();
     TUint32 fc = iDown == EBtnAspect ? KUiAcc : KUiFg;
     // a frame; inside it the picture fills it (zoom on) or sits in it (whole picture)
-    TPoint fr[5] = { TPoint(f.iX - 13, f.iY - 9), TPoint(f.iX + 13, f.iY - 9), TPoint(f.iX + 13, f.iY + 9),
-                     TPoint(f.iX - 13, f.iY + 9), TPoint(f.iX - 13, f.iY - 9) };
+    TPoint fr[5] = { TPoint(a.iX - 13, a.iY - 9), TPoint(a.iX + 13, a.iY - 9), TPoint(a.iX + 13, a.iY + 9),
+                     TPoint(a.iX - 13, a.iY + 9), TPoint(a.iX - 13, a.iY - 9) };
     p.Lines(fr, 5, fc, 2);
-    if (iFill) p.Rect(f.iX - 9, f.iY - 5, f.iX + 10, f.iY + 6, fc);
-    else p.RRect(f.iX - 6, f.iY - 4, f.iX + 7, f.iY + 5, 2, fc);
+    if (iFill) p.Rect(a.iX - 9, a.iY - 5, a.iX + 10, a.iY + 6, fc);
+    else p.RRect(a.iX - 6, a.iY - 4, a.iX + 7, a.iY + 5, 2, fc);
+    TPoint o = iBtn[EBtnRotate].Center();
+    Corners(p, o.iX, o.iY, ETrue, iDown == EBtnRotate ? KUiAcc : KUiFg);
+}
+
+void CVideoScreen::PaintControls(TBool aVideo) const
+{
+    CFbsBitGc& gc = iCanvas->Gc();
+    TUiPainter p(gc, *iFonts, 360);
+    p.SetTarget(iCanvas->Bitmap());
+    if (iFull) PaintFull(p, aVideo);
+    else PaintDocked(p, aVideo);
 }
 
 void CVideoScreen::Draw(const TRect& /*aRect*/) const
 {
     CWindowGc& gc = SystemGc();
     TRect all(Rect());
-    TBool video = Video();
     if (!iCanvas || !iFonts) {
         gc.SetPenStyle(CGraphicsContext::ENullPen);
         gc.SetBrushStyle(CGraphicsContext::ESolidBrush);
@@ -685,27 +934,19 @@ void CVideoScreen::Draw(const TRect& /*aRect*/) const
         gc.DrawRect(all);
         return;
     }
-    PaintControls(video);
-    if (!video) {
+    PaintControls(Video());
+    TRect v = VisibleVideo();
+    if (v.IsEmpty()) {
         gc.BitBlt(TPoint(0, 0), iCanvas->Bitmap());
         return;
     }
-    // black round the visible part of the video only: the player draws inside it
-    TRect v(iVideoRect);
-    v.Intersection(all);
-    if (iBars) {
-        TRect band(0, iTopBar.iBr.iY, all.iBr.iX, iBottomBar.iTl.iY);
-        v.Intersection(band);
-    }
-    gc.SetPenStyle(CGraphicsContext::ENullPen);
-    gc.SetBrushStyle(CGraphicsContext::ESolidBrush);
-    gc.SetBrushColor(KBg);
-    gc.DrawRect(TRect(all.iTl.iX, all.iTl.iY, all.iBr.iX, v.iTl.iY));
-    gc.DrawRect(TRect(all.iTl.iX, v.iBr.iY, all.iBr.iX, all.iBr.iY));
-    gc.DrawRect(TRect(all.iTl.iX, v.iTl.iY, v.iTl.iX, v.iBr.iY));
-    gc.DrawRect(TRect(v.iBr.iX, v.iTl.iY, all.iBr.iX, v.iBr.iY));
-    if (iBars) {
-        gc.BitBlt(iTopBar.iTl, iCanvas->Bitmap(), iTopBar);
-        gc.BitBlt(iBottomBar.iTl, iCanvas->Bitmap(), iBottomBar);
-    }
+    // everything but the video itself: the player draws there
+    const CFbsBitmap* b = iCanvas->Bitmap();
+    TRect parts[4] = {
+        TRect(all.iTl.iX, all.iTl.iY, all.iBr.iX, v.iTl.iY),
+        TRect(all.iTl.iX, v.iBr.iY, all.iBr.iX, all.iBr.iY),
+        TRect(all.iTl.iX, v.iTl.iY, v.iTl.iX, v.iBr.iY),
+        TRect(v.iBr.iX, v.iTl.iY, all.iBr.iX, v.iBr.iY) };
+    for (TInt i = 0; i < 4; i++)
+        if (!parts[i].IsEmpty()) gc.BitBlt(parts[i].iTl, b, parts[i]);
 }
