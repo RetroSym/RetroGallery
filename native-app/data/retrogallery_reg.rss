@@ -1,0 +1,12 @@
+#include <appinfo.rh>
+#include <retrogallery.rsg>
+UID2 KUidAppRegistrationResourceFile
+UID3 0xE7A3D50A
+RESOURCE APP_REGISTRATION_INFO
+    {
+    app_file = "retrogallery";
+    localisable_resource_file = "\\resource\\apps\\retrogallery";
+    localisable_resource_id = R_RG_LOCALISABLE_APP_INFO;
+    embeddability = KAppNotEmbeddable;
+    newfile = KAppDoesNotSupportNewFile;
+    }

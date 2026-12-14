@@ -1,0 +1,41 @@
+// RetroGallery: app resources (caption, the rename query)
+NAME RGAL
+#include <eikon.rh>
+#include <eikon.rsg>
+#include <avkon.rh>
+#include <avkon.rsg>
+#include <appinfo.rh>
+
+RESOURCE RSS_SIGNATURE { }
+RESOURCE TBUF r_default_document_name { buf = ""; }
+
+RESOURCE EIK_APP_INFO
+    {
+    }
+
+RESOURCE LOCALISABLE_APP_INFO r_rg_localisable_app_info
+    {
+    short_caption = "Gallery";
+    caption_and_icon = CAPTION_AND_ICON_INFO { caption = "RetroGallery"; number_of_icons = 1; icon_file = "\\resource\\apps\\retrogallery_aif.mif"; };
+    }
+
+// text query (rename); the prompt is set at run time
+RESOURCE DIALOG r_rg_text_query
+    {
+    flags = EGeneralQueryFlags;
+    buttons = R_AVKON_SOFTKEYS_OK_CANCEL;
+    items =
+        {
+        DLG_LINE
+            {
+            type = EAknCtQuery;
+            id = EGeneralQuery;
+            control = AVKON_DATA_QUERY
+                {
+                layout = EDataLayout;
+                label = "Name";
+                control = EDWIN { flags = EEikEdwinNoHorizScrolling | EEikEdwinResizable; maxlength = 120; width = 16; lines = 1; };
+                };
+            }
+        };
+    }
