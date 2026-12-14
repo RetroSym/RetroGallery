@@ -65,6 +65,8 @@ public:
     void EditedName(const TDesC& aPath, TDes& aOut);
     // a file written by the app (edited copy): add it now, no rescan needed
     void AddFileL(const TDesC& aPath);
+    // tell the screens that the library changed (after AddFileL)
+    void Announce(TInt aWhat) { Notify(aWhat); }
     // copy / paste edits
     void SetClipboard(const gl::EditRecipe& aR) { iClip = aR; iHasClip = ETrue; }
     TBool Clipboard(gl::EditRecipe& aOut) const { if (iHasClip) aOut = iClip; return iHasClip; }

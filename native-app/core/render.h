@@ -29,6 +29,8 @@ public:
     bool done() const { return m_done; }
     int progress() const;     // 0..1000
     void run() { while (!step(64)) {} }
+    // the pixel memory moved (Symbian bitmaps between heap locks): same pictures, new addresses
+    void rebind(u32* aSrc, u32* aOut) { if (m_src.px == m_out.px) aSrc = aOut; m_src.px = aSrc; m_out.px = aOut; }
 private:
     void geometryRows(int y0, int y1);
     void colourRows(int y0, int y1);

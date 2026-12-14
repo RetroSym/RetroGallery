@@ -1131,6 +1131,7 @@ void CViewerScreen::Edit()
     CGalScreen* s = NULL;
     TRAPD(err, s = NewEditorL(iView, Cur()));
     if (err == KErrNone) iView.Push(s, ETransFade);
+    else if (err == KErrNotReady) iView.Toast(_L("The photo is still opening"));
     else iView.Toast(_L("Not enough memory for the editor"));
     }
 
