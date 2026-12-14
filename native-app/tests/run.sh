@@ -10,6 +10,7 @@ core_for() {
   case "$1" in
     media) echo "../core/media.cpp" ;;
     thumbcache) echo "../core/thumbcache.cpp" ;;
+    history) echo "../core/history.cpp ../core/imgops.cpp" ;;
     *) echo "../core/$1.cpp" ;;
   esac
 }
