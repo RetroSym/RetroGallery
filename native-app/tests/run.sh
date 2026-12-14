@@ -11,6 +11,7 @@ core_for() {
     media) echo "../core/media.cpp" ;;
     thumbcache) echo "../core/thumbcache.cpp" ;;
     history) echo "../core/history.cpp ../core/imgops.cpp" ;;
+    render) echo "../core/render.cpp ../core/imgops.cpp" ;;
     *) echo "../core/$1.cpp" ;;
   esac
 }
