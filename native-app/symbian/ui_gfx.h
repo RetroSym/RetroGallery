@@ -1,6 +1,6 @@
 // ui_gfx: theme colours, font cache, painter over CFbsBitGc, vector icons.
-// Port of the Painter/icon() parts of ../pys60/ui.py. Font sizes in pixels,
-// y = top of the text line (like the Python painter).
+// From RetroTube's painter, with RetroGallery's dark theme and gallery icons.
+// Font sizes in pixels, y = top of the text line.
 #ifndef UI_GFX_H
 #define UI_GFX_H
 #include <e32base.h>
@@ -9,20 +9,21 @@
 #include <bitdev.h>
 #include <bitstd.h>
 
-// ---- theme (0xRRGGBB), same values as pys60/ui.py
-const TUint32 KUiBg    = 0x030303;
-const TUint32 KUiBar   = 0x030303;
-const TUint32 KUiChip  = 0x272727;
-const TUint32 KUiMini  = 0x212121;
-const TUint32 KUiCard  = 0x1C1C1C;
-const TUint32 KUiCard2 = 0x2C2C2C;
-const TUint32 KUiLine  = 0x222222;
+// ---- theme (0xRRGGBB): dark, photos edge to edge
+const TUint32 KUiBg    = 0x000000;
+const TUint32 KUiBar   = 0x141414;
+const TUint32 KUiChip  = 0x2A2A2A;
+const TUint32 KUiMini  = 0x1E1E1E;
+const TUint32 KUiCard  = 0x1C1C1E;
+const TUint32 KUiCard2 = 0x2C2C2E;
+const TUint32 KUiLine  = 0x2C2C2E;
 const TUint32 KUiFg    = 0xFFFFFF;
-const TUint32 KUiSub   = 0xAAAAAA;
-const TUint32 KUiDim   = 0x717171;
-const TUint32 KUiAcc   = 0xF0A030;
-const TUint32 KUiErr   = 0xFF7A7A;
-const TUint32 KUiTint  = 0x4A3A30;
+const TUint32 KUiSub   = 0xAEAEB2;
+const TUint32 KUiDim   = 0x6E6E73;
+const TUint32 KUiAcc   = 0x3D8BFF;
+const TUint32 KUiErr   = 0xFF453A;
+const TUint32 KUiTint  = 0x1A2A44;
+const TUint32 KUiCell  = 0x1C1C1E;      // empty grid cell while its thumbnail loads
 
 inline TRgb UiRgb(TUint32 c) { return TRgb((c >> 16) & 255, (c >> 8) & 255, c & 255); }
 TUint32 UiBlend(TUint32 c1, TUint32 c2, TInt aPermille);   // c1*(1-a)+c2*a, a in 1/1000
@@ -33,7 +34,11 @@ enum TUiIcon
     EIcNone = 0, EIcPlay, EIcPause, EIcNext, EIcPrev, EIcSearch, EIcBack, EIcDown,
     EIcGear, EIcPerson, EIcMore, EIcHomeO, EIcExploreO, EIcLibraryO, EIcHeart, EIcHeartOn,
     EIcQueue, EIcShuffle, EIcPlus, EIcMinus, EIcRepeat, EIcRepeat1, EIcThumbUp, EIcThumbUpOn,
-    EIcThumbDown, EIcClose, EIcLogo, EIcVideo, EIcLibrary, EIcDl
+    EIcThumbDown, EIcClose, EIcLogo, EIcVideo, EIcLibrary, EIcDl,
+    // gallery
+    EIcPhotos, EIcAlbums, EIcShare, EIcTrash, EIcEdit, EIcInfo, EIcCheck, EIcUndo, EIcRedo,
+    EIcRotate, EIcCrop, EIcHidden, EIcClock, EIcCopy, EIcPaste, EIcSun, EIcCurves, EIcLooks,
+    EIcRestore, EIcSlideshow, EIcFolder, EIcCamera, EIcFlip, EIcExport
     };
 
 // Fonts by (pixel size, bold), fetched once from a bitmap device.

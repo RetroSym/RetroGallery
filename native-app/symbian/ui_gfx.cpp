@@ -476,6 +476,204 @@ void TUiPainter::Icon(TInt aIcon, TInt cx, TInt cy, TInt s, TUint32 aCol)
         IconLines(c, 2, cx, cy, h, aCol, Max(1, s / 9), 1);
         break;
         }
+    case EIcPhotos:
+        {
+        // 2x2 rounded squares
+        TInt g = Max(1, s / 12), q = (s - g) / 2;
+        TInt x0 = cx - s / 2, y0 = cy - s / 2;
+        RRect(x0, y0, x0 + q, y0 + q, s / 10, aCol);
+        RRect(x0 + q + g, y0, x0 + s, y0 + q, s / 10, aCol);
+        RRect(x0, y0 + q + g, x0 + q, y0 + s, s / 10, aCol);
+        RRect(x0 + q + g, y0 + q + g, x0 + s, y0 + s, s / 10, aCol);
+        break;
+        }
+    case EIcAlbums:
+        {
+        static const TInt a[] = {-850, -350, 600, -350, 600, 850, -850, 850, -850, -350};
+        static const TInt b[] = {-550, -650, 850, -650, 850, 550};
+        IconLines(a, 5, cx, cy, h, aCol, w11, 1);
+        IconLines(b, 3, cx, cy, h, aCol, w11, 1);
+        break;
+        }
+    case EIcShare:
+        {
+        static const TInt box[] = {-350, -200, -700, -200, -700, 850, 700, 850, 700, -200, 350, -200};
+        static const TInt up[] = {0, 350, 0, -850};
+        static const TInt head[] = {-350, -500, 0, -850, 350, -500};
+        IconLines(box, 6, cx, cy, h, aCol, w11, 1);
+        IconLines(up, 2, cx, cy, h, aCol, w11, 1);
+        IconLines(head, 3, cx, cy, h, aCol, w11, 1);
+        break;
+        }
+    case EIcTrash:
+        {
+        static const TInt lid[] = {-850, -550, 850, -550};
+        static const TInt top[] = {-300, -550, -300, -850, 300, -850, 300, -550};
+        static const TInt can[] = {-650, -550, -550, 850, 550, 850, 650, -550};
+        static const TInt l1[] = {-200, -250, -170, 550};
+        static const TInt l2[] = {200, -250, 170, 550};
+        IconLines(lid, 2, cx, cy, h, aCol, w11, 1);
+        IconLines(top, 4, cx, cy, h, aCol, w11, 1);
+        IconLines(can, 4, cx, cy, h, aCol, w11, 1);
+        IconLines(l1, 2, cx, cy, h, aCol, w12, 1);
+        IconLines(l2, 2, cx, cy, h, aCol, w12, 1);
+        break;
+        }
+    case EIcEdit:
+        {
+        // three sliders
+        for (TInt k = -1; k <= 1; k++)
+            {
+            TInt y = cy + k * h * 6 / 10;
+            Rect(cx - h * 85 / 100, y - Max(1, s / 22), cx + h * 85 / 100, y + Max(1, s / 22), aCol);
+            Circle(cx + k * h * 4 / 10, y, Max(2, s * 11 / 100), aCol);
+            }
+        break;
+        }
+    case EIcInfo:
+        Ring(cx, cy, h * 85 / 100, aCol, w12);
+        Circle(cx, cy - h * 40 / 100, Max(1, s * 6 / 100), aCol);
+        Rect(cx - Max(1, s / 20), cy - h * 12 / 100, cx + Max(1, s / 20) + 1, cy + h * 50 / 100, aCol);
+        break;
+    case EIcCheck:
+        { static const TInt a[] = {-700, 0, -200, 550, 750, -550}; IconLines(a, 3, cx, cy, h, aCol, w9, 1); break; }
+    case EIcUndo:
+    case EIcRedo:
+        {
+        TInt d = aIcon == EIcUndo ? 1 : -1;
+        static const TInt a[] = {-700, -250, 300, -250, 700, 100, 700, 450, 300, 800, -200, 800};
+        static const TInt p[] = {-850, -250, -400, -650, -400, 150};
+        TPoint pts[6];
+        for (TInt i = 0; i < 6; i++) pts[i] = TPoint(cx + d * a[2 * i] * h / 1000, cy + a[2 * i + 1] * h / 1000);
+        Lines(pts, 6, aCol, w11);
+        TPoint t[3];
+        for (TInt i = 0; i < 3; i++) t[i] = TPoint(cx + d * p[2 * i] * h / 1000, cy + p[2 * i + 1] * h / 1000);
+        Poly(t, 3, aCol);
+        break;
+        }
+    case EIcRotate:
+        {
+        static const TInt box[] = {-750, -150, 350, -150, 350, 850, -750, 850, -750, -150};
+        static const TInt arc[] = {-300, -450, 150, -750, 500, -750, 800, -450, 800, -100};
+        static const TInt p[] = {600, -150, 1000, -150, 800, 150};
+        IconLines(box, 5, cx, cy, h, aCol, w11, 1);
+        IconLines(arc, 5, cx, cy, h, aCol, w12, 1);
+        IconPoly(p, 3, cx, cy, h, aCol, 1);
+        break;
+        }
+    case EIcCrop:
+        {
+        static const TInt a[] = {-450, -900, -450, 450, 900, 450};
+        static const TInt b[] = {-900, -450, 450, -450, 450, 900};
+        IconLines(a, 3, cx, cy, h, aCol, w10, 1);
+        IconLines(b, 3, cx, cy, h, aCol, w10, 1);
+        break;
+        }
+    case EIcHidden:
+        {
+        static const TInt eye1[] = {-900, 0, -450, -450, 0, -550, 450, -450, 900, 0};
+        static const TInt eye2[] = {-900, 0, -450, 450, 0, 550, 450, 450, 900, 0};
+        static const TInt slash[] = {-750, -800, 750, 800};
+        IconLines(eye1, 5, cx, cy, h, aCol, w12, 1);
+        IconLines(eye2, 5, cx, cy, h, aCol, w12, 1);
+        Circle(cx, cy, h * 22 / 100, aCol);
+        IconLines(slash, 2, cx, cy, h, aCol, w11, 1);
+        break;
+        }
+    case EIcClock:
+        {
+        Ring(cx, cy, h * 85 / 100, aCol, w12);
+        static const TInt a[] = {0, -550, 0, 0, 400, 250};
+        IconLines(a, 3, cx, cy, h, aCol, w11, 1);
+        break;
+        }
+    case EIcCopy:
+    case EIcPaste:
+        {
+        static const TInt back[] = {-350, -500, -350, -850, 750, -850, 750, 350, 400, 350};
+        static const TInt front[] = {-750, -450, 350, -450, 350, 850, -750, 850, -750, -450};
+        IconLines(back, 5, cx, cy, h, aCol, w12, 1);
+        IconLines(front, 5, cx, cy, h, aCol, w12, 1);
+        if (aIcon == EIcPaste)
+            {
+            static const TInt ar[] = {-200, 600, -200, 0};
+            static const TInt hd[] = {-450, 200, -200, -50, 50, 200};
+            IconLines(ar, 2, cx, cy, h, aCol, w12, 1);
+            IconLines(hd, 3, cx, cy, h, aCol, w12, 1);
+            }
+        break;
+        }
+    case EIcSun:
+        {
+        Circle(cx, cy, h * 38 / 100, aCol);
+        static const TInt ray[] = {0, -900, 0, -620, 640, -640, 440, -440, 900, 0, 620, 0, 640, 640, 440, 440,
+                                   0, 900, 0, 620, -640, 640, -440, 440, -900, 0, -620, 0, -640, -640, -440, -440};
+        for (TInt k = 0; k < 8; k++) IconLines(ray + 4 * k, 2, cx, cy, h, aCol, w12, 1);
+        break;
+        }
+    case EIcCurves:
+        {
+        static const TInt box[] = {-850, -850, 850, -850, 850, 850, -850, 850, -850, -850};
+        static const TInt c[] = {-850, 850, -350, 500, 0, 0, 350, -500, 850, -850};
+        IconLines(box, 5, cx, cy, h, KUiDim, Max(1, s / 18), 1);
+        IconLines(c, 5, cx, cy, h, aCol, w11, 1);
+        break;
+        }
+    case EIcLooks:
+        Ring(cx - h * 30 / 100, cy - h * 15 / 100, h * 50 / 100, aCol, w12);
+        Ring(cx + h * 30 / 100, cy - h * 15 / 100, h * 50 / 100, aCol, w12);
+        Ring(cx, cy + h * 35 / 100, h * 50 / 100, aCol, w12);
+        break;
+    case EIcRestore:
+        {
+        static const TInt arc[] = {-650, -300, -300, -750, 300, -750, 750, -300, 750, 300, 300, 750, -300, 750, -650, 350};
+        static const TInt p[] = {-900, -650, -450, -100, -950, -50};
+        IconLines(arc, 8, cx, cy, h, aCol, w11, 1);
+        IconPoly(p, 3, cx, cy, h, aCol, 1);
+        break;
+        }
+    case EIcSlideshow:
+        {
+        static const TInt a[] = {-850, -650, 850, -650, 850, 650, -850, 650, -850, -650};
+        static const TInt p[] = {-250, -350, 400, 0, -250, 350};
+        IconLines(a, 5, cx, cy, h, aCol, w12, 1);
+        IconPoly(p, 3, cx, cy, h, aCol, 1);
+        break;
+        }
+    case EIcFolder:
+        {
+        static const TInt a[] = {-900, -650, -300, -650, -150, -450, 900, -450, 900, 750, -900, 750, -900, -650};
+        IconLines(a, 7, cx, cy, h, aCol, w11, 1);
+        break;
+        }
+    case EIcCamera:
+        {
+        static const TInt a[] = {-900, -400, -400, -400, -250, -700, 250, -700, 400, -400, 900, -400, 900, 750,
+                                 -900, 750, -900, -400};
+        IconLines(a, 9, cx, cy, h, aCol, w12, 1);
+        Ring(cx, cy + h * 15 / 100, h * 35 / 100, aCol, w12);
+        break;
+        }
+    case EIcFlip:
+        {
+        static const TInt mid[] = {0, -900, 0, 900};
+        static const TInt l[] = {-150, -600, -850, 600, -150, 600};
+        static const TInt r[] = {150, -600, 850, 600, 150, 600, 150, -600};
+        IconLines(mid, 2, cx, cy, h, KUiDim, Max(1, s / 18), 1);
+        IconPoly(l, 3, cx, cy, h, aCol, 1);
+        IconLines(r, 4, cx, cy, h, aCol, w12, 1);
+        break;
+        }
+    case EIcExport:
+        {
+        static const TInt a[] = {0, -850, 0, 300};
+        static const TInt b[] = {-400, -100, 0, 300, 400, -100};
+        static const TInt c[] = {-800, 300, -800, 850, 800, 850, 800, 300};
+        IconLines(a, 2, cx, cy, h, aCol, w11, 1);
+        IconLines(b, 3, cx, cy, h, aCol, w11, 1);
+        IconLines(c, 4, cx, cy, h, aCol, w11, 1);
+        break;
+        }
     default:
         break;
         }
