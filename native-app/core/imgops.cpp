@@ -409,3 +409,252 @@ void applyMono(Image& img, int mono, int y0, int y1)
 }
 
 }  // namespace gl
+
+namespace gl {
+
+// ---- colour mix
+void clearMix(ColorMix& m) { memset(&m, 0, sizeof m); }
+
+bool mixIsIdentity(const ColorMix& m)
+{
+    for (int i = 0; i < kMixBands; i++) if (m.hue[i] || m.sat[i] || m.lum[i]) return false;
+    return true;
+}
+
+// band centres on a 0..1535 hue circle (256 per 60 degrees)
+static const int kBandHue[kMixBands] = { 0, 128, 256, 512, 768, 1024, 1152, 1280 };
+
+static int hueDist(int a, int b)
+{
+    int d = a - b;
+    if (d < 0) d = -d;
+    return d > 768 ? 1536 - d : d;
+}
+
+void applyMix(Image& img, const ColorMix& m, int y0, int y1)
+{
+    if (mixIsIdentity(m)) return;
+    if (y0 < 0) y0 = 0;
+    if (y1 > img.h) y1 = img.h;
+    for (int y = y0; y < y1; y++)
+    {
+        u32* p = img.px + y * img.stride;
+        for (int x = 0; x < img.w; x++)
+        {
+            u32 c = p[x];
+            int r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
+            int mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
+            int mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+            int d = mx - mn;
+            if (d < 4) continue;                         // grey: no colour to mix
+            int hh;
+            if (mx == r) hh = (g - b) * 256 / d;          // -256..256
+            else if (mx == g) hh = 512 + (b - r) * 256 / d;
+            else hh = 1024 + (r - g) * 256 / d;
+            if (hh < 0) hh += 1536;
+            // weights: linear fall-off to the neighbouring band centres
+            int dh = 0, ds = 0, dl = 0, wsum = 0;
+            for (int k = 0; k < kMixBands; k++)
+            {
+                int prev = kBandHue[(k + kMixBands - 1) % kMixBands], next = kBandHue[(k + 1) % kMixBands];
+                int dist = hueDist(kBandHue[k], hh);
+                // the hue sits on one side of the centre: fade out toward that neighbour
+                bool left = hueDist(prev, hh) < hueDist(next, hh);
+                int reach = hueDist(kBandHue[k], left ? prev : next);
+                if (dist >= reach || reach == 0) continue;
+                int w = (reach - dist) * 256 / reach;
+                dh += m.hue[k] * w; ds += m.sat[k] * w; dl += m.lum[k] * w; wsum += w;
+            }
+            if (!wsum) continue;
+            // hue +-30 degrees, saturation x0..x2, luminance +-35 % scaled by how colourful it is
+            int nh = hh + dh * 128 / (100 * 256);
+            while (nh < 0) nh += 1536;
+            while (nh >= 1536) nh -= 1536;
+            int sat = d * 255 / mx;                       // HSV saturation 0..255
+            int ns = sat + sat * ds / (100 * 256);
+            if (ns < 0) ns = 0;
+            if (ns > 255) ns = 255;
+            int nv = mx + (dl * 90 / (100 * 256)) * sat / 255;
+            nv = clamp255(nv);
+            // HSV back to RGB
+            int sector = nh / 256, f = nh % 256;
+            int lo = nv * (255 - ns) / 255;
+            int dn = nv * (255 * 256 - ns * f) / (255 * 256);
+            int up = nv * (255 * 256 - ns * (256 - f)) / (255 * 256);
+            switch (sector)
+            {
+            case 0: r = nv; g = up; b = lo; break;
+            case 1: r = dn; g = nv; b = lo; break;
+            case 2: r = lo; g = nv; b = up; break;
+            case 3: r = lo; g = dn; b = nv; break;
+            case 4: r = up; g = lo; b = nv; break;
+            default: r = nv; g = lo; b = dn; break;
+            }
+            p[x] = pack(r, g, b);
+        }
+    }
+}
+
+// ---- straighten
+}  // namespace gl
+#include <math.h>
+namespace gl {
+
+double straightenZoom(int w, int h, int aTenths)
+{
+    double a = fabs(aTenths) * 3.14159265358979 / 1800.0;
+    double c = cos(a), s = sin(a);
+    double zw = (w * c + h * s) / w, zh = (w * s + h * c) / h;
+    return zw > zh ? zw : zh;
+}
+
+void straighten(const Image& in, Image& out, int aTenths)
+{
+    out.w = in.w; out.h = in.h;
+    double a = aTenths * 3.14159265358979 / 1800.0;
+    double z = straightenZoom(in.w, in.h, aTenths);
+    // inverse map: out pixel -> in pixel, 16.16 fixed
+    i64 cs = (i64)(cos(a) / z * 65536.0), sn = (i64)(sin(a) / z * 65536.0);
+    i64 cx = (i64)in.w << 15, cy = (i64)in.h << 15;     // centre in 16.16
+    for (int y = 0; y < out.h; y++)
+    {
+        u32* o = out.px + y * out.stride;
+        i64 dy = ((i64)y << 16) + 0x8000 - cy;
+        for (int x = 0; x < out.w; x++)
+        {
+            i64 dx = ((i64)x << 16) + 0x8000 - cx;
+            i64 sx = ((dx * cs + dy * sn) >> 16) + cx - 0x8000;
+            i64 sy = ((-dx * sn + dy * cs) >> 16) + cy - 0x8000;
+            if (sx < 0) sx = 0;
+            if (sy < 0) sy = 0;
+            int x0 = (int)(sx >> 16), y0 = (int)(sy >> 16);
+            if (x0 >= in.w - 1) { x0 = in.w - 1; sx = (i64)x0 << 16; }
+            if (y0 >= in.h - 1) { y0 = in.h - 1; sy = (i64)y0 << 16; }
+            int x1 = x0 + 1 < in.w ? x0 + 1 : x0, y1 = y0 + 1 < in.h ? y0 + 1 : y0;
+            int wx = (int)(sx & 0xffff) >> 8, wy = (int)(sy & 0xffff) >> 8;
+            const u32* r0 = in.px + y0 * in.stride;
+            const u32* r1 = in.px + y1 * in.stride;
+            u32 c00 = r0[x0], c01 = r0[x1], c10 = r1[x0], c11 = r1[x1];
+            int res = 0;
+            for (int s = 0; s <= 16; s += 8)
+            {
+                int top = ((c00 >> s) & 255) * (256 - wx) + ((c01 >> s) & 255) * wx;
+                int bot = ((c10 >> s) & 255) * (256 - wx) + ((c11 >> s) & 255) * wx;
+                res |= ((top * (256 - wy) + bot * wy + 32768) >> 16) << s;
+            }
+            o[x] = (u32)res;
+        }
+    }
+}
+
+void aspectRect(int aspect, int w, int h, int& x, int& y, int& cw, int& ch)
+{
+    int aw = w, ah = h;
+    switch (aspect)
+    {
+    case kAspect1x1: aw = 1; ah = 1; break;
+    case kAspect4x3: aw = 4; ah = 3; break;
+    case kAspect3x4: aw = 3; ah = 4; break;
+    case kAspect16x9: aw = 16; ah = 9; break;
+    case kAspect9x16: aw = 9; ah = 16; break;
+    default: break;      // free and original: the whole picture
+    }
+    if ((i64)w * ah > (i64)h * aw) { ch = h; cw = (int)((i64)h * aw / ah); }
+    else { cw = w; ch = (int)((i64)w * ah / aw); }
+    x = (w - cw) / 2; y = (h - ch) / 2;
+}
+
+// ---- recipe
+void clearRecipe(EditRecipe& r)
+{
+    memset(&r, 0, sizeof r);
+    clearAdjust(r.adj); clearMix(r.mix);
+    r.cropW = 10000; r.cropH = 10000;
+}
+
+bool recipeIsIdentity(const EditRecipe& r)
+{
+    return isIdentity(r.adj) && mixIsIdentity(r.mix) && !r.look && !r.cropX && !r.cropY &&
+           r.cropW == 10000 && r.cropH == 10000 && !(r.quarterTurns & 3) && !r.straightenTenths && !r.flip;
+}
+
+void pasteRecipe(const EditRecipe& from, EditRecipe& to)
+{
+    to.adj = from.adj; to.mix = from.mix; to.look = from.look;
+}
+
+static const u32 kRecipeMagic = 0x54444547;  // "GEDT"
+
+static u8* putI(u8* p, int v) { wr32le(p, (u32)v); return p + 4; }
+static const u8* getI(const u8* p, int& v) { v = (int)rd32le(p); return p + 4; }
+static u8* putCurve(u8* p, const Curve& c)
+{
+    *p++ = (u8)c.n;
+    for (int i = 0; i < c.n; i++) { *p++ = c.x[i]; *p++ = c.y[i]; }
+    return p;
+}
+
+int saveRecipe(const EditRecipe& r, u8* buf)
+{
+    u8* p = buf;
+    p = putI(p, (int)kRecipeMagic); p = putI(p, 1);
+    const Adjust& a = r.adj;
+    int ints[] = { a.brightness, a.contrast, a.saturation, a.warmth, a.tint, a.exposure, a.highlights,
+                   a.shadows, a.vibrance, a.vignette, a.sharpen, r.look, r.cropX, r.cropY, r.cropW, r.cropH,
+                   r.quarterTurns, r.straightenTenths, r.flip, r.aspect };
+    for (unsigned i = 0; i < sizeof ints / sizeof ints[0]; i++) p = putI(p, ints[i]);
+    for (int k = 0; k < kMixBands; k++) { *p++ = (u8)(i8)r.mix.hue[k]; *p++ = (u8)(i8)r.mix.sat[k]; *p++ = (u8)(i8)r.mix.lum[k]; }
+    p = putCurve(p, a.curveRgb); p = putCurve(p, a.curveR); p = putCurve(p, a.curveG); p = putCurve(p, a.curveB);
+    u64 sum = fnv64(buf, (int)(p - buf), 0);
+    wr64le(p, sum); p += 8;
+    return (int)(p - buf);
+}
+
+static bool getCurve(const u8*& p, const u8* end, Curve& c)
+{
+    if (p >= end) return false;
+    int n = *p++;
+    if (n > kCurveMaxPoints || p + 2 * n > end) return false;
+    c.n = 0;
+    for (int i = 0; i < n; i++) { c.x[i] = *p++; c.y[i] = *p++; }
+    for (int i = 1; i < n; i++) if (c.x[i] <= c.x[i - 1]) return false;
+    c.n = n;
+    return true;
+}
+
+static int lim100(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+bool loadRecipe(const u8* buf, int len, EditRecipe& r)
+{
+    if (len < 16 || len > kRecipeMaxBytes) return false;
+    if (rd64le(buf + len - 8) != fnv64(buf, len - 8, 0)) return false;
+    const u8* p = buf;
+    const u8* end = buf + len - 8;
+    int magic, ver;
+    p = getI(p, magic); p = getI(p, ver);
+    if ((u32)magic != kRecipeMagic || ver != 1) return false;
+    if (p + 20 * 4 + kMixBands * 3 > end) return false;
+    EditRecipe t; clearRecipe(t);
+    Adjust& a = t.adj;
+    int* f[] = { &a.brightness, &a.contrast, &a.saturation, &a.warmth, &a.tint, &a.exposure, &a.highlights,
+                 &a.shadows, &a.vibrance, &a.vignette, &a.sharpen, &t.look, &t.cropX, &t.cropY, &t.cropW, &t.cropH,
+                 &t.quarterTurns, &t.straightenTenths, &t.flip, &t.aspect };
+    for (unsigned i = 0; i < sizeof f / sizeof f[0]; i++) p = getI(p, *f[i]);
+    for (int k = 0; k < kMixBands; k++) { t.mix.hue[k] = (i8)*p++; t.mix.sat[k] = (i8)*p++; t.mix.lum[k] = (i8)*p++; }
+    if (!getCurve(p, end, a.curveRgb) || !getCurve(p, end, a.curveR) || !getCurve(p, end, a.curveG) || !getCurve(p, end, a.curveB)) return false;
+    if (p != end) return false;
+    // keep every value in range so a damaged file can't do harm
+    int* adjs[] = { &a.brightness, &a.contrast, &a.saturation, &a.warmth, &a.tint, &a.highlights, &a.shadows, &a.vibrance, &a.vignette, &a.sharpen };
+    for (unsigned i = 0; i < sizeof adjs / sizeof adjs[0]; i++) *adjs[i] = lim100(*adjs[i], -100, 100);
+    a.exposure = lim100(a.exposure, -200, 200);
+    for (int k = 0; k < kMixBands; k++) { t.mix.hue[k] = lim100(t.mix.hue[k], -100, 100); t.mix.sat[k] = lim100(t.mix.sat[k], -100, 100); t.mix.lum[k] = lim100(t.mix.lum[k], -100, 100); }
+    t.look = lim100(t.look, 0, kLookCount - 1);
+    t.cropX = lim100(t.cropX, 0, 9999); t.cropY = lim100(t.cropY, 0, 9999);
+    t.cropW = lim100(t.cropW, 1, 10000 - t.cropX); t.cropH = lim100(t.cropH, 1, 10000 - t.cropY);
+    t.quarterTurns &= 3; t.straightenTenths = lim100(t.straightenTenths, -450, 450);
+    t.flip = lim100(t.flip, 0, 3); t.aspect = lim100(t.aspect, 0, kAspectCount - 1);
+    r = t;
+    return true;
+}
+
+}  // namespace gl

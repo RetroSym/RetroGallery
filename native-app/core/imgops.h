@@ -72,5 +72,41 @@ void autoAdjust(const u32 hist[256], Adjust& a);
 void lookAdjust(int look, const u32* hist, Adjust& a, int& mono);   // mono: 0 none, 1 grey, 2 sepia
 void applyMono(Image& img, int mono, int y0, int y1);
 
+
+// colour mix: hue / saturation / luminance per colour band, -100..100
+enum { kMixRed, kMixOrange, kMixYellow, kMixGreen, kMixAqua, kMixBlue, kMixPurple, kMixMagenta, kMixBands };
+struct ColorMix { int hue[kMixBands], sat[kMixBands], lum[kMixBands]; };
+void clearMix(ColorMix& m);
+bool mixIsIdentity(const ColorMix& m);
+void applyMix(Image& img, const ColorMix& m, int y0, int y1);
+
+// straighten: rotate by aTenths of a degree (-450..450) about the centre and
+// zoom just enough that no empty corners show; out is the same size as in
+double straightenZoom(int w, int h, int aTenths);
+void straighten(const Image& in, Image& out, int aTenths);
+
+// crop shapes offered in the crop tool
+enum { kAspectFree, kAspectOriginal, kAspect1x1, kAspect4x3, kAspect3x4, kAspect16x9, kAspect9x16, kAspectCount };
+// biggest centred rectangle of that shape inside w x h
+void aspectRect(int aspect, int w, int h, int& x, int& y, int& cw, int& ch);
+
+// the whole edit of one photo, kept as a small file beside the original so
+// it can be reopened, reverted or pasted onto other photos
+struct EditRecipe
+{
+    Adjust adj;
+    ColorMix mix;
+    int look;
+    // crop in 1/10000 of the (rotated) picture, rotation in quarter turns
+    int cropX, cropY, cropW, cropH, quarterTurns, straightenTenths, flip, aspect;
+};
+void clearRecipe(EditRecipe& r);
+bool recipeIsIdentity(const EditRecipe& r);
+// paste: colour and tone only, crop stays the target's own
+void pasteRecipe(const EditRecipe& from, EditRecipe& to);
+enum { kRecipeMaxBytes = 512 };
+int  saveRecipe(const EditRecipe& r, u8* buf);          // returns bytes written
+bool loadRecipe(const u8* buf, int len, EditRecipe& r);
+
 }  // namespace gl
 #endif

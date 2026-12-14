@@ -9,7 +9,8 @@
 namespace gl {
 
 enum { kPhoto = 0, kVideo = 1 };
-enum { kFlagFav = 1 };
+// hidden items show only in the Hidden album; edited ones have a recipe file
+enum { kFlagFav = 1, kFlagHidden = 2, kFlagEdited = 4 };
 
 typedef unsigned short wch;     // UTF-16 (Symbian TText)
 
@@ -22,7 +23,7 @@ struct MediaItem
     u16 year;
     u8 month, day;      // 1-based
     u8 kind;            // kPhoto / kVideo
-    u8 flags;           // kFlagFav
+    u8 flags;           // kFlag*
     u16 w, h;           // picture size if known (0 = not yet)
     u32 durMs;          // videos: length if known
 };

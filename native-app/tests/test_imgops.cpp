@@ -193,5 +193,93 @@ int main()
         histogram(hi, hist, 2);
         CHECK_INT(hist[255], 64);
     }
+
+    // colour mix: red band hue shift moves red toward orange/yellow, leaves blue and grey alone
+    {
+        ColorMix m; clearMix(m);
+        CHECK(mixIsIdentity(m));
+        u32 q[3] = { px(220, 30, 30), px(30, 30, 220), px(120, 120, 120) };
+        Image qi = { q, 3, 1, 3 };
+        m.hue[kMixRed] = 100;
+        applyMix(qi, m, 0, 1);
+        CHECK(((q[0] >> 8) & 255) > 60);                 // green rises: red turns orange
+        CHECK_INT(q[1], px(30, 30, 220));
+        CHECK_INT(q[2], px(120, 120, 120));
+        // saturation -100 on blue makes it grey-ish
+        clearMix(m); m.sat[kMixBlue] = -100;
+        q[1] = px(30, 30, 220);
+        applyMix(qi, m, 0, 1);
+        int r1 = (q[1] >> 16) & 255, b1 = q[1] & 255;
+        CHECK(b1 - r1 < 10);
+        // luminance up on green
+        clearMix(m); m.lum[kMixGreen] = 100;
+        u32 gq[1] = { px(30, 150, 30) };
+        Image gqi = { gq, 1, 1, 1 };
+        applyMix(gqi, m, 0, 1);
+        CHECK(((gq[0] >> 8) & 255) > 170);
+        // zero mix keeps exact pixels
+        clearMix(m);
+        u32 z[1] = { px(201, 99, 13) };
+        Image zi = { z, 1, 1, 1 };
+        applyMix(zi, m, 0, 1);
+        CHECK_INT(z[0], px(201, 99, 13));
+        // a small change keeps the hue round trip close (HSV maths)
+        clearMix(m); m.lum[kMixYellow] = 1;
+        z[0] = px(200, 180, 40);
+        applyMix(zi, m, 0, 1);
+        CHECK(abs((int)((z[0] >> 16) & 255) - 200) <= 3 && abs((int)((z[0] >> 8) & 255) - 180) <= 3 && abs((int)(z[0] & 255) - 40) <= 3);
+    }
+    // straighten
+    {
+        CHECK(straightenZoom(400, 300, 0) == 1.0);
+        double z = straightenZoom(400, 300, 100);         // 10 degrees
+        CHECK(z > 1.2 && z < 1.4);
+        static u32 sq[40 * 30], so[40 * 30];
+        for (int i = 0; i < 40 * 30; i++) sq[i] = px(10, 200, 30);
+        Image si = { sq, 40, 30, 40 }, sout = { so, 0, 0, 40 };
+        straighten(si, sout, 150);
+        CHECK_INT(sout.w, 40);
+        CHECK_INT(so[0], px(10, 200, 30));               // no empty corners
+        CHECK_INT(so[40 * 30 - 1], px(10, 200, 30));
+        // zero angle copies
+        for (int i = 0; i < 40 * 30; i++) sq[i] = (u32)i;
+        straighten(si, sout, 0);
+        CHECK_INT(so[0], 0); CHECK_INT(so[41], 41); CHECK_INT(so[40 * 30 - 1], 40 * 30 - 1);
+    }
+    // crop shapes
+    {
+        int x, y, w, h;
+        aspectRect(kAspect1x1, 400, 300, x, y, w, h);
+        CHECK_INT(w, 300); CHECK_INT(h, 300); CHECK_INT(x, 50); CHECK_INT(y, 0);
+        aspectRect(kAspect16x9, 400, 300, x, y, w, h);
+        CHECK_INT(w, 400); CHECK_INT(h, 225); CHECK_INT(y, 37);
+        aspectRect(kAspect9x16, 7152, 5368, x, y, w, h);
+        CHECK_INT(h, 5368); CHECK_INT(w, 3019);
+        aspectRect(kAspectFree, 10, 20, x, y, w, h);
+        CHECK_INT(w, 10); CHECK_INT(h, 20);
+    }
+    // recipe round trip, paste, damage
+    {
+        EditRecipe r; clearRecipe(r);
+        CHECK(recipeIsIdentity(r));
+        r.adj.exposure = 84; r.adj.vignette = 95; r.adj.tint = -11; r.mix.hue[kMixAqua] = -40; r.look = kLookWarm;
+        addCurvePoint(r.adj.curveG, 100, 140);
+        r.cropX = 500; r.cropW = 9000; r.quarterTurns = 1; r.straightenTenths = -25; r.aspect = kAspect4x3;
+        CHECK(!recipeIsIdentity(r));
+        u8 buf[kRecipeMaxBytes];
+        int n = saveRecipe(r, buf);
+        CHECK(n > 16 && n <= kRecipeMaxBytes);
+        EditRecipe b;
+        CHECK(loadRecipe(buf, n, b));
+        CHECK_INT(b.adj.exposure, 84); CHECK_INT(b.adj.tint, -11); CHECK_INT(b.mix.hue[kMixAqua], -40);
+        CHECK_INT(b.adj.curveG.n, 1); CHECK_INT(b.adj.curveG.y[0], 140);
+        CHECK_INT(b.cropX, 500); CHECK_INT(b.quarterTurns, 1); CHECK_INT(b.straightenTenths, -25); CHECK_INT(b.look, kLookWarm);
+        buf[10] ^= 4;
+        CHECK(!loadRecipe(buf, n, b));
+        CHECK(!loadRecipe(buf, 8, b));
+        EditRecipe tgt; clearRecipe(tgt); tgt.cropY = 1234;
+        pasteRecipe(r, tgt);
+        CHECK_INT(tgt.adj.exposure, 84); CHECK_INT(tgt.cropY, 1234); CHECK_INT(tgt.cropX, 0);
+    }
     TEST_DONE("imgops");
 }

@@ -343,14 +343,14 @@ void Library::listAll(Vec<int>& aOut, int aKind) const
     aOut.clear();
     aOut.reserve(m_items.size());
     for (int i = 0; i < m_items.size(); i++)
-        if (aKind < 0 || m_items[i].kind == aKind) aOut.push(i);
+        if ((aKind < 0 || m_items[i].kind == aKind) && !(m_items[i].flags & kFlagHidden)) aOut.push(i);
 }
 
 void Library::listAlbum(int aAlbum, Vec<int>& aOut) const
 {
     aOut.clear();
     for (int i = 0; i < m_items.size(); i++)
-        if (m_albumOf[m_items[i].folder] == aAlbum) aOut.push(i);
+        if (m_albumOf[m_items[i].folder] == aAlbum && !(m_items[i].flags & kFlagHidden)) aOut.push(i);
 }
 
 void Library::listFlags(u8 aFlag, Vec<int>& aOut) const
@@ -368,6 +368,7 @@ void Library::albums(Vec<Album>& aOut) const
     for (int a = 0; a < na; a++) { aOut[a].id = a; aOut[a].count = 0; aOut[a].videos = 0; aOut[a].cover = -1; aOut[a].newest = 0; }
     for (int i = 0; i < m_items.size(); i++)    // newest first: the first hit is the cover
     {
+        if (m_items[i].flags & kFlagHidden) continue;
         Album& al = aOut[m_albumOf[m_items[i].folder]];
         if (al.cover < 0) { al.cover = i; al.newest = m_items[i].time; }
         al.count++;

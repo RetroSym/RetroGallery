@@ -167,6 +167,19 @@ int main()
         CHECK(nameIs(N, 1, "shot.png"));
         CHECK(N.find(f, W("C:\\Data\\Images\\Screenshots\\", f), n, W("shot.png", n)) == 1);
     }
+    // hidden: out of every view and album count, only in the Hidden list
+    {
+        Vec<int> v, h;
+        L.listAll(v);
+        int all = v.size();
+        L.item(4).flags |= kFlagHidden;
+        L.listAll(v); CHECK_INT(v.size(), all - 1);
+        L.listFlags(kFlagHidden, h); CHECK_INT(h.size(), 1); CHECK_INT(h[0], 4);
+        Vec<Album> al; L.albums(al);
+        int total = 0; for (int a = 0; a < al.size(); a++) total += al[a].count;
+        CHECK_INT(total, all - 1);
+        L.item(4).flags &= ~kFlagHidden;
+    }
     // layout: 360 px, 4 columns, gap 2, header 40
     {
         Vec<int> v;
