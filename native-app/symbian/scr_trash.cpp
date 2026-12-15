@@ -1,5 +1,5 @@
-// scr_trash: Recently Deleted. Newest first, each with the days left before it goes for
-// good. Tap rows to pick some; Recover puts them back where they were, Delete removes
+// scr_trash: Recently Deleted. A grid of pictures like the gallery's, newest first, each with the
+// days left before it goes for good. Tap rows to pick some; Recover puts them back where they were, Delete removes
 // them for good (after a red confirm). With nothing picked, the buttons act on all.
 #include "screens.h"
 #include "../core/trash.h"
@@ -21,7 +21,10 @@ public:
 private:
     TInt Top() const { return iView.U(52); }
     TInt Bottom() const { return iView.H() - iView.U(56); }
-    TInt RowH() const { return iView.U(60); }
+    TInt Gap() const { return iView.U(2); }
+    TInt Cell() const { return (iView.W() - 3 * Gap()) / 4; }
+    TInt RowH() const { return Cell() + Gap(); }
+    TInt Rows() const { return (iOrder.size() + 3) / 4; }
     TInt Hit(const TPoint& aPt) const;
     void Chosen(Vec<int>& aOut) const;
     TInt iSelN;
@@ -47,7 +50,7 @@ void CTrashScreen::Build()
     iSel.resize(iOrder.size());
     for (TInt i = 0; i < iSel.size(); i++) iSel[i] = 0;
     iSelN = 0;
-    iScroll.SetMax(iView.U(56) + iOrder.size() * RowH() - (Bottom() - Top()));
+    iScroll.SetMax(iView.U(56) + Rows() * RowH() - (Bottom() - Top()));
     }
 
 void CTrashScreen::Chosen(Vec<int>& aOut) const
@@ -70,41 +73,52 @@ void CTrashScreen::Draw(TUiPainter& aP)
     TTime now;
     now.UniversalTime();
     i64 secs = now.Int64() / 1000000;
-    TInt rh = RowH();
-    for (TInt i = 0; i < iOrder.size(); i++, y += rh)
+    TInt rh = RowH(), cell = Cell(), gap = Gap();
+    CThumbs& th = v.Thumbs();
+    for (TInt i = 0; i < iOrder.size(); i++)
         {
-        if (y + rh < top || y > bottom) continue;
+        TInt x = (i % 4) * (cell + gap);
+        TInt cy = y + (i / 4) * rh;
+        if (cy + cell < top || cy > bottom) continue;
         const TrashEntry& e = tr.at(iOrder[i]);
-        if (iPressed == i || iSel[i]) aP.Rect(0, y, v.W(), y + rh, iSel[i] ? KUiTint : 0x1C1C1E);
-        const char* nm = pathName(e.original);
-        TBuf<80> name;
-        HBufC* n16 = NULL;
-        TRAP_IGNORE(n16 = UiFromUtf8L(nm));
-        if (n16) { name.Copy(n16->Left(80)); delete n16; }
-        TBool isVid = EFalse;
-        TInt dot = name.LocateReverse('.');
-        if (dot >= 0)
+        CFbsBitmap* b = th.GetTrash(iOrder[i], ETrue);
+        if (b)
             {
-            TPtrC ext = name.Mid(dot + 1);
-            isVid = ext.CompareF(_L("mp4")) == 0 || ext.CompareF(_L("3gp")) == 0 || ext.CompareF(_L("mov")) == 0
-                    || ext.CompareF(_L("avi")) == 0 || ext.CompareF(_L("mkv")) == 0;
+            TSize s = b->SizeInPixels();
+            if (s.iWidth == cell && s.iHeight == cell) aP.Gc().BitBlt(TPoint(x, cy), b);
+            else if (s.iWidth >= cell && s.iHeight >= cell)
+                aP.Gc().BitBlt(TPoint(x, cy), b, TRect(TPoint((s.iWidth - cell) / 2, (s.iHeight - cell) / 2), TSize(cell, cell)));
+            else aP.Gc().DrawBitmap(TRect(TPoint(x, cy), TSize(cell, cell)), b);
             }
-        aP.RRect(v.U(12), y + v.U(8), v.U(12) + rh - v.U(16), y + rh - v.U(8), v.U(6), KUiCard2);
-        aP.Icon(isVid ? EIcVideo : EIcPhotos, v.U(12) + (rh - v.U(16)) / 2, y + rh / 2, v.U(18), KUiSub);
-        TInt tx = v.U(12) + rh;
-        aP.TextFit(tx, y + v.U(10), name, KUiFg, v.U(15), v.W() - tx - v.U(48));
-        TBuf<48> sub;
-        TInt d = tr.daysLeft(iOrder[i], secs);
-        sub.AppendNum(d);
-        sub.Append(d == 1 ? _L(" day left, ") : _L(" days left, "));
-        char sz[16];
-        formatSize(e.size, sz, sizeof(sz));
-        TBuf<16> s16;
-        s16.Copy(TPtrC8((const TUint8*)sz));
-        sub.Append(s16);
-        aP.Text(tx, y + v.U(32), sub, KUiSub, v.U(13));
-        if (iSel[i]) aP.Icon(EIcCheck, v.W() - v.U(24), y + rh / 2, v.U(14), KUiAcc);
-        aP.Rect(tx, y + rh - 1, v.W(), y + rh, KUiLine);
+        else
+            {
+            aP.Rect(x, cy, x + cell, cy + cell, KUiCell);
+            aP.Icon(th.TrashFailed(iOrder[i]) ? EIcPhotos : EIcVideo, x + cell / 2, cy + cell / 2, cell / 3, KUiDim);
+            }
+        TBool isVid = EFalse;
+        const char* nm = pathName(e.original);
+        TInt nl = User::StringLength((const TUint8*)nm);
+        TBuf<8> ext;
+        for (TInt k = nl - 1; k >= 0 && nl - k <= 5; k--)
+            if (nm[k] == '.') { ext.Copy(TPtrC8((const TUint8*)nm + k + 1, nl - k - 1)); break; }
+        isVid = ext.CompareF(_L("mp4")) == 0 || ext.CompareF(_L("3gp")) == 0 || ext.CompareF(_L("mov")) == 0
+                || ext.CompareF(_L("avi")) == 0 || ext.CompareF(_L("mkv")) == 0;
+        if (isVid) aP.Icon(EIcPlay, x + cell - v.U(14), cy + cell - v.U(10), v.U(10), KUiFg);
+        // days left, bottom left
+        TBuf<12> dl;
+        dl.AppendNum(tr.daysLeft(iOrder[i], secs));
+        dl.Append('d');
+        aP.Text(x + v.U(4), cy + cell - v.U(16), dl, KUiFg, v.U(11), ETrue);
+        if (iPressed == i && !iSel[i]) v.Veil(aP.Gc(), TRect(x, cy, x + cell, cy + cell), EFalse);
+        if (iSel[i])
+            {
+            v.Veil(aP.Gc(), TRect(x, cy, x + cell, cy + cell), EFalse);
+            TInt r = Max(v.U(8), Min(v.U(11), cell / 6));
+            TInt ccx = x + cell - r - v.U(4), ccy = cy + r + v.U(4);
+            aP.Circle(ccx, ccy, r + 1, KUiFg);
+            aP.Circle(ccx, ccy, r, KUiAcc);
+            aP.Icon(EIcCheck, ccx, ccy, r, KUiFg);
+            }
         }
     if (!iOrder.size())
         aP.TextCentre(v.W() / 2, top + (bottom - top) / 2, _L("Nothing here"), KUiSub, v.U(16));
@@ -133,7 +147,11 @@ TInt CTrashScreen::Hit(const TPoint& aPt) const
     if (aPt.iY < Top() || aPt.iY >= Bottom()) return -1;
     TInt y = aPt.iY - Top() + iScroll.Pos() - iView.U(56);
     if (y < 0) return -1;
-    TInt i = y / RowH();
+    TInt row = y / RowH();
+    if (y - row * RowH() >= Cell()) return -1;
+    TInt col = aPt.iX / (Cell() + Gap());
+    if (col > 3 || aPt.iX - col * (Cell() + Gap()) >= Cell()) return -1;
+    TInt i = row * 4 + col;
     return i < iOrder.size() ? i : -1;
     }
 

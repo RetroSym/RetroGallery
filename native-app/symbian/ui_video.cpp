@@ -497,7 +497,6 @@ void CVideoScreen::Tick()
 {
     if (iVp && iState == EPlaying && !iSeeking) {
         TRAP_IGNORE(iPosMs = (TInt)(iVp->PositionL().Int64() / 1000));
-        if (iStream) iObs.VideoPosition(iBaseMs + iPosMs);
     }
     if (iVolTicks > 0 && --iVolTicks == 0) DrawDeferred();
     if (iFull && iBars && iState == EPlaying && !iSeeking && iDown == EBtnNone && iVolTicks == 0) {

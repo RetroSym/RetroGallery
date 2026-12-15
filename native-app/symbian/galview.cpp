@@ -228,7 +228,7 @@ void CGalView::RenderSheet(TUiPainter& aP, TInt64 aNow)
     TInt titleH = iSheetTitle.Length() ? U(44) : 0;
     TInt cardH = titleH + rowH * iSheetN;
     TInt total = cardH + U(8) + rowH + U(12);
-    Dim(aP.Gc(), TRect(iSize), 110 * p / 1000);
+    DimBack(110 * p / 1000);
     TInt y0 = H() - total * p / 1000;
     TInt x1 = U(8), x2 = W() - U(8);
     aP.RRect(x1, y0, x2, y0 + cardH, U(14), 0x2C2C2E);
@@ -318,6 +318,32 @@ void CGalView::Veil(CFbsBitGc& aGc, const TRect& aBox, TBool aWhite)
         iMaskLevel = 0x38;
         }
     aGc.BitBltMasked(b.iTl, aWhite ? iWhite->Bitmap() : iBlack->Bitmap(), TRect(b.Size()), iMask->Bitmap(), EFalse);
+    }
+
+// darkens the whole back buffer in place (what the sheet slides over). Done on the
+// pixels, not through a mask blit, so the picture under the sheet always stays visible.
+void CGalView::DimBack(TInt aLevel)
+    {
+    if (aLevel <= 0) return;
+    if (aLevel > 255) aLevel = 255;
+    CFbsBitmap* bmp = iBack->Bitmap();
+    TInt keep = 255 - aLevel;
+    TSize sz = bmp->SizeInPixels();
+    TBmpLock lock(*bmp);
+    gl::Image im = BmpImage(*bmp);
+    if (!im.px) return;
+    for (TInt y = 0; y < im.h && y < sz.iHeight; y++)
+        {
+        gl::u32* r = im.px + y * im.stride;
+        for (TInt x = 0; x < im.w; x++)
+            {
+            gl::u32 q = r[x];
+            gl::u32 rr = ((q >> 16) & 0xFF) * keep >> 8;
+            gl::u32 gg = ((q >> 8) & 0xFF) * keep >> 8;
+            gl::u32 bb = (q & 0xFF) * keep >> 8;
+            r[x] = (rr << 16) | (gg << 8) | bb;
+            }
+        }
     }
 
 void CGalView::Dim(CFbsBitGc& aGc, const TRect& aBox, TInt aLevel)

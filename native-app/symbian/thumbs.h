@@ -39,6 +39,11 @@ public:
     // viewer's strip), built from the disk record, never stretched from the
     // grid bitmap. NULL until the record exists (it is queued like Get)
     CFbsBitmap* GetSized(TInt aItem, TInt aSide, TBool aWant = ETrue);
+    // pictures of files that are not in the library (Recently Deleted): aEntry is the
+    // trash index, the key is TrashKey(aEntry). Same levels as Get.
+    CFbsBitmap* GetTrash(TInt aEntry, TBool aWant = ETrue);
+    TBool TrashFailed(TInt aEntry) const;
+    gl::u64 TrashKey(TInt aEntry) const;
     TBool Failed(TInt aItem) const;          // no thumbnail possible (draw a placeholder)
     void Pause(TBool aPause);                // e.g. while a full photo decodes
     void LibraryChanged();                   // item indices moved: the queue is stale
@@ -75,6 +80,8 @@ private:
     struct TSized { gl::u64 iKey; TInt iSide; CFbsBitmap* iBmp; TUint32 iUse; };
     RArray<TSized> iSized;
     void SizedClear();
+    void Enqueue(gl::u64 aKey, TInt aItem);
+    TBool IsFailed(gl::u64 aKey) const;
     TUint32 iClock;
     // queue (newest last) and failures
     struct TJob { gl::u64 iKey; TInt iItem; };

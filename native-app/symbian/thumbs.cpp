@@ -5,6 +5,7 @@
 #include "ui_log.h"
 #include "../core/exif.h"
 #include "../core/mp4info.h"
+#include "../core/trash.h"
 
 using namespace gl;
 
@@ -266,17 +267,63 @@ CFbsBitmap* CThumbs::Get(TInt aItem, TBool aWant)
             }
         }
     if (!aWant) return NULL;
-    for (TInt i = 0; i < iFailed.Count(); i++) if (iFailed[i] == key) return NULL;
-    if (iJob.iKey == key && iDec) return NULL;          // being made
+    if (IsFailed(key)) return NULL;
+    Enqueue(key, aItem);
+    return NULL;
+    }
+
+TBool CThumbs::IsFailed(u64 aKey) const
+    {
+    for (TInt i = 0; i < iFailed.Count(); i++) if (iFailed[i] == aKey) return ETrue;
+    return EFalse;
+    }
+
+void CThumbs::Enqueue(u64 aKey, TInt aItem)
+    {
+    if (iJob.iKey == aKey && iDec) return;          // being made
     // to the end of the queue (newest = next)
     for (TInt i = 0; i < iQueue.Count(); i++)
-        if (iQueue[i].iKey == key) { iQueue.Remove(i); break; }
+        if (iQueue[i].iKey == aKey) { iQueue.Remove(i); break; }
     if (iQueue.Count() >= KQueueMax) iQueue.Remove(0);
     TJob j;
-    j.iKey = key;
+    j.iKey = aKey;
     j.iItem = aItem;
     iQueue.Append(j);
     Kick();
+    }
+
+// ---- Recently Deleted entries (not in the library): trash index -> job item -2 - index
+u64 CThumbs::TrashKey(TInt aEntry) const
+    {
+    const TrashEntry& e = iGal.Trash().at(aEntry);
+    u64 h = fnv64(e.stored, User::StringLength((const TUint8*)e.stored), 0x7261736854ULL);
+    return h ? h : 1;
+    }
+
+TBool CThumbs::TrashFailed(TInt aEntry) const
+    {
+    if (aEntry < 0 || aEntry >= iGal.Trash().count()) return ETrue;
+    return IsFailed(TrashKey(aEntry));
+    }
+
+CFbsBitmap* CThumbs::GetTrash(TInt aEntry, TBool aWant)
+    {
+    if (aEntry < 0 || aEntry >= iGal.Trash().count()) return NULL;
+    u64 key = TrashKey(aEntry);
+    CFbsBitmap* b = MemFind(key);
+    if (b) return b;
+    if (iDiskBudget > 0 && iCache.has(key))
+        {
+        iDiskBudget--;
+        if (iCache.get(key, i565))
+            {
+            CFbsBitmap* nb = NULL;
+            TRAPD(err, nb = ThumbBitmapL(i565, iSide));
+            if (err == KErrNone) { MemPut(key, nb); return nb; }
+            }
+        }
+    if (!aWant || IsFailed(key)) return NULL;
+    Enqueue(key, -2 - aEntry);
     return NULL;
     }
 
@@ -327,13 +374,32 @@ void CThumbs::StartNextL()
         {
         iJob = iQueue[iQueue.Count() - 1];
         iQueue.Remove(iQueue.Count() - 1);
-        if (iJob.iItem < lib.count() && lib.key(iJob.iItem) == iJob.iKey && !iCache.has(iJob.iKey)) break;
+        if (iCache.has(iJob.iKey)) { iJob.iKey = 0; continue; }
+        if (iJob.iItem <= -2)
+            {
+            TInt en = -2 - iJob.iItem;
+            if (en < iGal.Trash().count() && TrashKey(en) == iJob.iKey) break;
+            }
+        else if (iJob.iItem < lib.count() && lib.key(iJob.iItem) == iJob.iKey) break;
         iJob.iKey = 0;
         }
     if (!iJob.iKey) return;
     TFileName path;
-    iGal.PathOf(iJob.iItem, path);
-    MediaItem& m = lib.item(iJob.iItem);
+    MediaItem trashDummy;
+    Mem::FillZ(&trashDummy, sizeof(trashDummy));
+    MediaItem* mp = &trashDummy;
+    if (iJob.iItem <= -2)
+        {
+        iGal.TrashPath(-2 - iJob.iItem, path);
+        TInt dot = path.LocateReverse('.');
+        if (dot >= 0) trashDummy.kind = (u8)kindFromName((const wch*)path.Ptr() + dot, path.Length() - dot);
+        }
+    else
+        {
+        iGal.PathOf(iJob.iItem, path);
+        mp = &lib.item(iJob.iItem);
+        }
+    MediaItem& m = *mp;
     iStartUs = UiNowUs();
     iOrient = 1;
     iFromPreview = EFalse;
@@ -409,6 +475,7 @@ void CThumbs::StartNextL()
     TSize ds((full.iWidth + (1 << k) - 1) >> k, (full.iHeight + (1 << k) - 1) >> k);
     if (!scalable && full.iWidth * full.iHeight > 4000000) { Fail(); return; }   // too big to decode whole
     iBmp = NewBitmapL(ds);
+    if (UiNowUs() - iStartUs > 500000) UiLog(_L("thumbs: slow start %d ms"), (TInt)((UiNowUs() - iStartUs) / 1000));
     iDec->Convert(&iStatus, *iBmp, 0);
     SetActive();
     }
@@ -432,7 +499,9 @@ void CThumbs::RunL()
     if (!iDec)
         {
         // a kick: start the next job
+        TInt64 t0 = UiNowUs();
         StartNextL();
+        if (UiNowUs() - t0 > 300000) UiLog(_L("thumbs: start took %d ms"), (TInt)((UiNowUs() - t0) / 1000));
         if (!iDec) Kick();
         return;
         }

@@ -78,6 +78,7 @@ public:
     void ShareL(const RPointerArray<HBufC>& aPaths);
     void Exit();
     // helpers
+    void DimBack(TInt aLevel);                  // darken the back buffer in place
     void Veil(CFbsBitGc& aGc, const TRect& aBox, TBool aWhite = ETrue);   // pressed look / dim
     void Dim(CFbsBitGc& aGc, const TRect& aBox, TInt aLevel);             // black at aLevel/255
     // thumbnail or placeholder for a library item in a w x h cell

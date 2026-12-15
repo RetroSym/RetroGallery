@@ -60,6 +60,8 @@ void CGallery::ConstructL()
 CGallery::~CGallery()
     {
     delete iScan;
+    delete iQuick;
+    iQDirs.ResetAndDestroy();
     iDirs.ResetAndDestroy();
     delete iNew;
     delete iLib;
@@ -311,6 +313,7 @@ void CGallery::PrefsChanged()
 // ------------------------------------------------------------------ scanning
 void CGallery::Rescan()
     {
+    QuickStart();
     if (iScan) return;
     delete iNew;
     iNew = NULL;
@@ -361,7 +364,9 @@ TBool CGallery::ScanStep()
         {
         HBufC* dir = iDirs[iDirs.Count() - 1];
         iDirs.Remove(iDirs.Count() - 1);
-        TRAPD(err, ScanDirL(*dir));
+        TInt64 d0 = UiNowUs();
+        TRAPD(err, iFound += ScanDirL(*dir, *iNew, iDirs, EFalse));
+        if (UiNowUs() - d0 > 300000) UiLog(_L("gallery: slow dir %d ms %S"), (TInt)((UiNowUs() - d0) / 1000), dir);
         if (err != KErrNone) UiLog(_L("gallery: scan %S failed %d"), dir, err);
         delete dir;
         if (UiNowUs() - t0 > 8000) break;          // stay out of the way of drawing
@@ -389,8 +394,9 @@ TBool CGallery::SkipDir(const TDesC& aParent, const TDesC& aName) const
     return EFalse;
     }
 
-void CGallery::ScanDirL(const TDesC& aDir)
+TInt CGallery::ScanDirL(const TDesC& aDir, Library& aLib, RPointerArray<HBufC>& aSubs, TBool aQuick)
     {
+    TInt added = 0;
     TFileName pattern(aDir);
     pattern.Append('*');
     CDir* list = NULL;
@@ -403,16 +409,23 @@ void CGallery::ScanDirL(const TDesC& aDir)
         if (e.IsDir())
             {
             if (SkipDir(aDir, e.iName) || aDir.Length() + e.iName.Length() + 2 > KMaxFileName) continue;
+            if (aQuick)
+                {
+                TInt bs = 0;
+                for (TInt k = 0; k < aDir.Length(); k++) if (aDir[k] == '\\') bs++;
+                if (bs >= 5) continue;                  // dated camera folders are 4 deep
+                }
             HBufC* sub = HBufC::NewL(aDir.Length() + e.iName.Length() + 1);
             sub->Des().Copy(aDir);
             sub->Des().Append(e.iName);
             sub->Des().Append('\\');
-            if (iDirs.Append(sub) != KErrNone) delete sub;
+            if (aSubs.Append(sub) != KErrNone) delete sub;
             continue;
             }
         TInt kind = kindFromName(WPtr(e.iName), e.iName.Length());
         if (kind < 0 || e.iSize <= 0) continue;
-        if (folder < 0) folder = iNew->addFolder(WPtr(aDir), aDir.Length());
+        if (aQuick && aLib.find(WPtr(aDir), aDir.Length(), WPtr(e.iName), e.iName.Length()) >= 0) continue;
+        if (folder < 0) folder = aLib.addFolder(WPtr(aDir), aDir.Length());
         MediaItem m;
         Mem::FillZ(&m, sizeof(m));
         TTime local = e.iModified + TTimeIntervalMicroSeconds(iUtcOffsetUs);
@@ -424,10 +437,88 @@ void CGallery::ScanDirL(const TDesC& aDir)
         m.size = (u32)e.iSize;
         m.folder = folder;
         m.kind = (u8)kind;
-        iNew->addItem(m, WPtr(e.iName), e.iName.Length());
-        iFound++;
+        aLib.addItem(m, WPtr(e.iName), e.iName.Length());
+        added++;
         }
     CleanupStack::PopAndDestroy(list);
+    return added;
+    }
+
+// ------------------------------------------------------------------ quick pass
+// The full scan walks every folder of every drive at idle priority, so a photo just
+// taken could take a while to show. This pass looks only at the folders already known
+// plus the camera / image roots (a few ms each) and adds what is new at once.
+void CGallery::QuickStart()
+    {
+    if (iQuick) return;
+    iQDirs.ResetAndDestroy();
+    iQAdded = 0;
+    iLib->index();
+    for (TInt f = 0; f < iLib->folders(); f++)
+        {
+        const wch* p = iLib->folderPath(f);
+        TPtrC dp((const TUint16*)p, wlen(p));
+        HBufC* h = dp.Alloc();
+        if (h && iQDirs.Append(h) != KErrNone) delete h;
+        }
+    TDriveList drives;
+    if (iFs.DriveList(drives) == KErrNone)
+        for (TInt d = EDriveC; d <= EDriveY; d++)
+            {
+            if (!drives[d]) continue;
+            TDriveInfo di;
+            if (iFs.Drive(di, d) != KErrNone || di.iType == EMediaNotPresent || di.iType == EMediaRom
+                || di.iType == EMediaRam || di.iType == EMediaUnknown) continue;
+            TChar ch;
+            if (RFs::DriveToChar(d, ch) != KErrNone) continue;
+            static const TText* const KRoots[] = { _S(":\\DCIM\\"), _S(":\\Images\\"), _S(":\\Videos\\"),
+                _S(":\\Data\\Images\\"), _S(":\\Data\\Videos\\"), NULL };
+            for (TInt r = 0; KRoots[r]; r++)
+                {
+                TBuf<40> root;
+                root.Append(ch);
+                root.Append(TPtrC(KRoots[r]));
+                HBufC* h = root.Alloc();
+                if (h && iQDirs.Append(h) != KErrNone) delete h;
+                }
+            }
+    iQuick = CIdle::New(CActive::EPriorityStandard);
+    if (iQuick) iQuick->Start(TCallBack(QuickCb, this));
+    }
+
+TInt CGallery::QuickCb(TAny* aSelf)
+    {
+    CGallery* g = static_cast<CGallery*>(aSelf);
+    if (g->QuickStep()) return 1;
+    g->QuickDone();
+    return 0;
+    }
+
+TBool CGallery::QuickStep()
+    {
+    TInt64 t0 = UiNowUs();
+    while (iQDirs.Count() > 0)
+        {
+        HBufC* dir = iQDirs[iQDirs.Count() - 1];
+        iQDirs.Remove(iQDirs.Count() - 1);
+        TInt n = 0;
+        TRAPD(err, n = ScanDirL(*dir, *iLib, iQDirs, ETrue));
+        if (err == KErrNone) iQAdded += n;
+        delete dir;
+        if (UiNowUs() - t0 > 15000) break;
+        }
+    return iQDirs.Count() > 0;
+    }
+
+void CGallery::QuickDone()
+    {
+    delete iQuick;
+    iQuick = NULL;
+    if (!iQAdded) return;
+    UiLog(_L("gallery: quick pass found %d new"), iQAdded);
+    iLib->sort();
+    SaveIndex();
+    Notify(EGalLibrary);
     }
 
 void CGallery::ScanDone()
@@ -442,6 +533,22 @@ void CGallery::ScanDone()
         u64 k = iNew->pathKey(i);
         for (TInt j = 0; j < iFlags.Count(); j++)
             if (iFlags[j].iKey == k) { iNew->item(i).flags |= iFlags[j].iFlags & (kFlagFav | kFlagHidden); break; }
+        }
+    // nothing changed: keep the library as it is, so open screens and the decoded
+    // photo in the viewer are not thrown away
+    if (iNew->count() == iLib->count())
+        {
+        TBool same = ETrue;
+        for (TInt i = 0; i < iNew->count() && same; i++)
+            same = iNew->key(i) == iLib->key(i) && iNew->item(i).flags == iLib->item(i).flags;
+        if (same)
+            {
+            delete iNew;
+            iNew = NULL;
+            UiLog(_L("gallery: scan done, unchanged"));
+            Notify(EGalScan);
+            return;
+            }
         }
     Library* old = iLib;
     iLib = iNew;

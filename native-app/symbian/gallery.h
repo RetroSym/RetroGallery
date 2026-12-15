@@ -98,7 +98,12 @@ private:
     // scanning
     static TInt ScanCb(TAny* aSelf);
     TBool ScanStep();                       // ETrue = more to do
-    void ScanDirL(const TDesC& aDir);
+    TInt ScanDirL(const TDesC& aDir, gl::Library& aLib, RPointerArray<HBufC>& aSubs, TBool aQuick);
+    // quick pass: camera folders and known folders only, so new photos show at once
+    void QuickStart();
+    static TInt QuickCb(TAny* aSelf);
+    TBool QuickStep();
+    void QuickDone();
     void ScanDone();
     TBool SkipDir(const TDesC& aParent, const TDesC& aName) const;
     void ReadFileL(const TDesC& aPath, gl::Vec<gl::u8>& aOut);
@@ -110,6 +115,9 @@ private:
     gl::Library* iLib;
     gl::Library* iNew;                      // being scanned
     CIdle* iScan;
+    CIdle* iQuick;
+    RPointerArray<HBufC> iQDirs;
+    TInt iQAdded;
     RPointerArray<HBufC> iDirs;             // still to visit
     TInt iFound;
     TInt64 iUtcOffsetUs;
