@@ -16,7 +16,7 @@ Needs a Nokia 808 PureView. Open `RetroGallery-<version>.sis` from the [releases
 
 ## Code
 
-The code is in `native-app/`: `core/` is portable C++ tested on a PC (also published on its own as [gallery-core-cpp](https://github.com/manojanasuri16/gallery-core-cpp)), `symbian/` is the phone UI.
+The code is in `native-app/`: `core/` is portable C++ tested on a PC (also published on its own as [gallery-core-cpp](https://github.com/RetroSym/gallery-core-cpp)), `symbian/` is the phone UI.
 
 ## Build on the PC
 
