@@ -6,6 +6,18 @@
 #include "../core/exif.h"
 #include "../core/mp4info.h"
 #include "../core/trash.h"
+#include <bitdev.h>
+#include <bitstd.h>
+
+#ifdef RG_HAVE_TNM
+// The phone's Thumbnail Manager (Symbian^3 / Belle, thumbnailmanager.dll). It makes
+// pictures of videos with the phone's own decoders and keeps them in the system
+// thumbnail database that the stock Photos app fills too, so most come back at once.
+#include <thumbnailmanager.h>
+#include <thumbnailmanagerobserver.h>
+#include <thumbnaildata.h>
+#include <thumbnailobjectsource.h>
+#endif
 
 using namespace gl;
 
@@ -63,6 +75,176 @@ public:
     RFile& iF;
     };
 
+const TUid KRgJpegType = { 0x101F45D8 };       // ICL's JPEG image type (KImageTypeJPGUid)
+const TInt KTnmMax = 2;                         // Thumbnail Manager requests in flight
+const TInt KQuietUs = 600000;                   // no background work this soon after a scroll
+
+
+#ifdef RG_HAVE_TNM
+class CTnmBridge : public CBase, public MThumbnailManagerObserver
+    {
+public:
+    static CTnmBridge* NewL(CThumbs& aOwner)
+        {
+        CTnmBridge* self = new (ELeave) CTnmBridge(aOwner);
+        CleanupStack::PushL(self);
+        self->iMgr = CThumbnailManager::NewL(*self);
+        self->iMgr->SetDisplayModeL(EColor16MU);
+        self->iMgr->SetQualityPreferenceL(CThumbnailManager::EOptimizeForPerformance);
+        self->iMgr->SetFlagsL(CThumbnailManager::ECropToAspectRatio);
+        CleanupStack::Pop(self);
+        return self;
+        }
+    ~CTnmBridge()
+        {
+        delete iMgr;          // cancels what is still pending
+        iReqs.Close();
+        }
+    TInt Count() const { return iReqs.Count(); }
+    TBool Has(u64 aKey) const
+        {
+        for (TInt i = 0; i < iReqs.Count(); i++) if (iReqs[i].iJob.iKey == aKey) return ETrue;
+        return EFalse;
+        }
+    void SetForeground(u64 aKey)
+        {
+        for (TInt i = 0; i < iReqs.Count(); i++) if (iReqs[i].iJob.iKey == aKey) iReqs[i].iJob.iBg = EFalse;
+        }
+    void RequestL(const TDesC& aPath, TBool aVideo, const TThumbJob& aJob)
+        {
+        iMgr->SetThumbnailSizeL(aVideo ? EVideoGridThumbnailSize : EImageGridThumbnailSize);
+        CThumbnailObjectSource* src = CThumbnailObjectSource::NewLC(aPath, KNullDesC);
+        TReq r;
+        r.iJob = aJob;
+        r.iId = iMgr->GetThumbnailL(*src, NULL, CActive::EPriorityStandard);
+        CleanupStack::PopAndDestroy(src);
+        iReqs.AppendL(r);
+        }
+    // MThumbnailManagerObserver
+    void ThumbnailPreviewReady(MThumbnailData& /*aThumbnail*/, TThumbnailRequestId /*aId*/) {}
+    void ThumbnailReady(TInt aError, MThumbnailData& aThumbnail, TThumbnailRequestId aId)
+        {
+        for (TInt i = 0; i < iReqs.Count(); i++)
+            {
+            if (iReqs[i].iId != aId) continue;
+            TThumbJob job = iReqs[i].iJob;
+            iReqs.Remove(i);
+            iOwner.TnmDone(job, aError, aError == KErrNone ? aThumbnail.Bitmap() : NULL);
+            return;
+            }
+        }
+private:
+    CTnmBridge(CThumbs& aOwner) : iOwner(aOwner) {}
+    struct TReq { TThumbnailRequestId iId; TThumbJob iJob; };
+    CThumbs& iOwner;
+    CThumbnailManager* iMgr;
+    RArray<TReq> iReqs;
+    };
+#else
+// built without the Belle SDK's Thumbnail Manager files: videos keep a film tile
+class CTnmBridge : public CBase
+    {
+public:
+    TInt Count() const { return 0; }
+    TBool Has(u64) const { return EFalse; }
+    void SetForeground(u64) {}
+    };
+#endif
+
+// a 32-bit copy of a bitmap in another display mode (MakeThumb reads 32-bit pixels)
+static CFbsBitmap* Copy16MUL(CFbsBitmap& aSrc)
+    {
+    CFbsBitmap* out = NewBitmapL(aSrc.SizeInPixels(), EColor16MU);
+    CleanupStack::PushL(out);
+    CFbsBitmapDevice* dev = CFbsBitmapDevice::NewL(out);
+    CleanupStack::PushL(dev);
+    CFbsBitGc* gc = NULL;
+    User::LeaveIfError(dev->CreateContext(gc));
+    gc->BitBlt(TPoint(0, 0), &aSrc);
+    delete gc;
+    CleanupStack::PopAndDestroy(dev);
+    CleanupStack::Pop(out);
+    return out;
+    }
+
+// ------------------------------------------------------------------ a decode slot
+CThumbSlot::CThumbSlot(CThumbs& aOwner) : CActive(EPriorityLow), iOwner(aOwner)
+    {
+    CActiveScheduler::Add(this);
+    }
+
+CThumbSlot::~CThumbSlot()
+    {
+    Cancel();
+    Cleanup();
+    }
+
+void CThumbSlot::Kick()
+    {
+    if (Busy()) return;
+    // run StartNextL from RunL (never inside a draw)
+    TRequestStatus* s = &iStatus;
+    iStatus = KRequestPending;
+    SetActive();
+    User::RequestComplete(s, KErrNone);
+    }
+
+void CThumbSlot::StartConvert()
+    {
+    iDec->Convert(&iStatus, *iBmp, 0);
+    SetActive();
+    }
+
+void CThumbSlot::Cleanup()
+    {
+    delete iDec;
+    iDec = NULL;
+    delete iData;
+    iData = NULL;
+    delete iBmp;
+    iBmp = NULL;
+    }
+
+void CThumbSlot::RunL()
+    {
+    if (!iDec)
+        {
+        // a kick: start the next job
+        TInt64 t0 = UiNowUs();
+        TBool more = iOwner.StartNextL(*this);
+        if (UiNowUs() - t0 > 300000) UiLog(_L("thumbs: start took %d ms"), (TInt)((UiNowUs() - t0) / 1000));
+        // nothing decodes here (a video went to the Thumbnail Manager, a file failed, or the
+        // background walk skipped items that are done): try the next one. Nothing to do: rest.
+        if (!iDec && more) iOwner.Kick();
+        return;
+        }
+    TInt err = iStatus.Int();
+    if (err == KErrUnderflow)
+        {
+        // more data wanted: a file decoder can continue
+        iDec->ContinueConvert(&iStatus);
+        SetActive();
+        return;
+        }
+    iOwner.SlotDone(*this, err);
+    }
+
+TInt CThumbSlot::RunError(TInt aErr)
+    {
+    UiLog(_L("thumbs: error %d"), aErr);
+    if (iJob.iKey) iOwner.Fail(iJob);
+    iJob.iKey = 0;
+    Cleanup();
+    iOwner.Kick();
+    return KErrNone;
+    }
+
+void CThumbSlot::DoCancel()
+    {
+    if (iDec) iDec->Cancel();
+    // a pending kick completes at once; nothing to cancel
+    }
+
 // ------------------------------------------------------------------ construct
 CThumbs* CThumbs::NewL(CGallery& aGal, MThumbObserver& aObs)
     {
@@ -74,9 +256,8 @@ CThumbs* CThumbs::NewL(CGallery& aGal, MThumbObserver& aObs)
     }
 
 CThumbs::CThumbs(CGallery& aGal, MThumbObserver& aObs)
-    : CActive(EPriorityLow), iGal(aGal), iObs(aObs), iFs(aGal.Fs()), iSide(88), iDiskBudget(24)
+    : iGal(aGal), iObs(aObs), iFs(aGal.Fs()), iSide(88), iDiskBudget(24)
     {
-    CActiveScheduler::Add(this);
     }
 
 void CThumbs::ConstructL()
@@ -107,12 +288,15 @@ void CThumbs::ConstructL()
         f.Close();
         }
     UiLog(_L("thumbs: %d on disk"), iCache.count());
+    for (TInt i = 0; i < KSlots; i++) iSlot[i] = new (ELeave) CThumbSlot(*this);
+    iWalkTimer = CPeriodic::NewL(CActive::EPriorityIdle);
     }
 
 CThumbs::~CThumbs()
     {
-    Cancel();
-    Cleanup();
+    for (TInt i = 0; i < KSlots; i++) delete iSlot[i];
+    delete iWalkTimer;
+    delete iTnm;
     Flush();
     MemClear();
     iMem.Close();
@@ -278,16 +462,37 @@ TBool CThumbs::IsFailed(u64 aKey) const
     return EFalse;
     }
 
+void CThumbs::BeginFrame(TBool aMoving)
+    {
+    iDiskBudget = aMoving ? 4 : 24;
+    if (aMoving) iMovedUs = UiNowUs();
+    }
+
+TBool CThumbs::InFlight(u64 aKey) const
+    {
+    for (TInt i = 0; i < KSlots; i++)
+        if (iSlot[i] && iSlot[i]->iDec && iSlot[i]->iJob.iKey == aKey) return ETrue;
+    return iTnm && iTnm->Has(aKey);
+    }
+
 void CThumbs::Enqueue(u64 aKey, TInt aItem)
     {
-    if (iJob.iKey == aKey && iDec) return;          // being made
+    if (InFlight(aKey))
+        {
+        // being made (maybe by the background walk): tell the screen when it is ready
+        for (TInt i = 0; i < KSlots; i++)
+            if (iSlot[i] && iSlot[i]->iJob.iKey == aKey) iSlot[i]->iJob.iBg = EFalse;
+        if (iTnm) iTnm->SetForeground(aKey);
+        return;
+        }
     // to the end of the queue (newest = next)
     for (TInt i = 0; i < iQueue.Count(); i++)
         if (iQueue[i].iKey == aKey) { iQueue.Remove(i); break; }
     if (iQueue.Count() >= KQueueMax) iQueue.Remove(0);
-    TJob j;
+    TThumbJob j;
     j.iKey = aKey;
     j.iItem = aItem;
+    j.iBg = EFalse;
     iQueue.Append(j);
     Kick();
     }
@@ -330,6 +535,9 @@ CFbsBitmap* CThumbs::GetTrash(TInt aEntry, TBool aWant)
 void CThumbs::LibraryChanged()
     {
     iQueue.Reset();          // indices are stale; the grid asks again on its next frame
+    iWalk = 0;               // new files may have come: walk the library again
+    iWalkDone = EFalse;
+    Kick();
     }
 
 void CThumbs::Pause(TBool aPause)
@@ -341,75 +549,115 @@ void CThumbs::Pause(TBool aPause)
 // ------------------------------------------------------------------ the worker
 void CThumbs::Kick()
     {
-    if (IsActive() || iDec || iPaused || !iQueue.Count()) return;
-    // run StartNextL from RunL (never inside a draw)
-    TRequestStatus* s = &iStatus;
-    iStatus = KRequestPending;
-    SetActive();
-    User::RequestComplete(s, KErrNone);
+    if (iPaused) return;
+    if (!iQueue.Count() && iWalkDone) return;
+    for (TInt i = 0; i < KSlots; i++)
+        if (iSlot[i] && !iSlot[i]->Busy()) iSlot[i]->Kick();
     }
 
-void CThumbs::Cleanup()
+void CThumbs::Fail(const TThumbJob& aJob)
     {
-    delete iDec;
-    iDec = NULL;
-    delete iData;
-    iData = NULL;
-    delete iBmp;
-    iBmp = NULL;
+    iFailed.Append(aJob.iKey);
+    if (!aJob.iBg) iObs.ThumbReady(aJob.iKey);      // draws the placeholder
     }
 
-void CThumbs::Fail()
-    {
-    iFailed.Append(iJob.iKey);
-    Cleanup();
-    iObs.ThumbReady(iJob.iKey);      // draws the placeholder
-    iJob.iKey = 0;
-    }
-
-void CThumbs::StartNextL()
+// the next job: what the screen asked for first, then (when the screen is still)
+// the next library item that has no picture yet
+TBool CThumbs::NextJob(TThumbJob& aJob)
     {
     Library& lib = iGal.Lib();
-    while (iQueue.Count())
+    TBool tnmFull = iTnm && iTnm->Count() >= KTnmMax;
+    // what the screen asked for, newest first. Videos wait while the Thumbnail Manager
+    // has its hands full (TnmDone kicks again)
+    for (TInt i = iQueue.Count() - 1; i >= 0; i--)
         {
-        iJob = iQueue[iQueue.Count() - 1];
-        iQueue.Remove(iQueue.Count() - 1);
-        if (iCache.has(iJob.iKey)) { iJob.iKey = 0; continue; }
-        if (iJob.iItem <= -2)
+        aJob = iQueue[i];
+        TBool valid;
+        if (aJob.iItem <= -2)
             {
-            TInt en = -2 - iJob.iItem;
-            if (en < iGal.Trash().count() && TrashKey(en) == iJob.iKey) break;
+            TInt en = -2 - aJob.iItem;
+            valid = en < iGal.Trash().count() && TrashKey(en) == aJob.iKey;
             }
-        else if (iJob.iItem < lib.count() && lib.key(iJob.iItem) == iJob.iKey) break;
-        iJob.iKey = 0;
+        else valid = aJob.iItem >= 0 && aJob.iItem < lib.count() && lib.key(aJob.iItem) == aJob.iKey;
+        if (!valid || iCache.has(aJob.iKey) || InFlight(aJob.iKey)) { iQueue.Remove(i); continue; }
+        if (tnmFull && aJob.iItem >= 0 && lib.item(aJob.iItem).kind == kVideo) continue;
+        iQueue.Remove(i);
+        return ETrue;
         }
-    if (!iJob.iKey) return;
+    if (iWalkDone) return EFalse;
+    if (UiNowUs() - iMovedUs < KQuietUs)
+        {
+        // the list moved a moment ago: come back when it has been still for a while
+        if (iWalkTimer && !iWalkTimer->IsActive())
+            iWalkTimer->Start(KQuietUs, KQuietUs, TCallBack(WalkCb, this));
+        return EFalse;
+        }
+    for (; iWalk < lib.count(); iWalk++)
+        {
+        u64 k = lib.key(iWalk);
+        if (iCache.has(k) || IsFailed(k) || InFlight(k)) continue;
+        if (lib.item(iWalk).kind == kVideo)
+            {
+            if (!iTnm) continue;                 // would only fail
+            if (tnmFull) return EFalse;          // TnmDone kicks again
+            }
+        aJob.iKey = k;
+        aJob.iItem = iWalk++;
+        aJob.iBg = ETrue;
+        return ETrue;
+        }
+    iWalkDone = ETrue;
+    UiLog(_L("thumbs: background pass done, %d on disk"), iCache.count());
+    Flush();
+    return EFalse;
+    }
+
+TInt CThumbs::WalkCb(TAny* aSelf)
+    {
+    CThumbs* self = (CThumbs*)aSelf;
+    self->iWalkTimer->Cancel();
+    self->Kick();
+    return 0;
+    }
+
+TBool CThumbs::StartNextL(CThumbSlot& aSlot)
+    {
+    if (iPaused) return EFalse;
+    if (!iTnmTried)
+        {
+        iTnmTried = ETrue;
+#ifdef RG_HAVE_TNM
+        TRAPD(err, iTnm = CTnmBridge::NewL(*this));
+        UiLog(_L("thumbs: Thumbnail Manager %d"), err);
+#endif
+        }
+    TThumbJob job;
+    job.iKey = 0;
+    if (!NextJob(job)) return EFalse;
+    Library& lib = iGal.Lib();
     TFileName path;
     MediaItem trashDummy;
     Mem::FillZ(&trashDummy, sizeof(trashDummy));
     MediaItem* mp = &trashDummy;
-    if (iJob.iItem <= -2)
+    if (job.iItem <= -2)
         {
-        iGal.TrashPath(-2 - iJob.iItem, path);
+        iGal.TrashPath(-2 - job.iItem, path);
         TInt dot = path.LocateReverse('.');
         if (dot >= 0) trashDummy.kind = (u8)kindFromName((const wch*)path.Ptr() + dot, path.Length() - dot);
         }
     else
         {
-        iGal.PathOf(iJob.iItem, path);
-        mp = &lib.item(iJob.iItem);
+        iGal.PathOf(job.iItem, path);
+        mp = &lib.item(job.iItem);
         }
     MediaItem& m = *mp;
-    iStartUs = UiNowUs();
-    iOrient = 1;
-    iFromPreview = EFalse;
+    TInt64 startUs = UiNowUs();
     RFile f;
     TInt err = f.Open(iFs, path, EFileRead | EFileShareReadersOnly);
-    if (err != KErrNone) { Fail(); return; }
+    if (err != KErrNone) { Fail(job); return ETrue; }
     CleanupClosePushL(f);
     if (m.kind == kVideo)
         {
-        // no frame grabbing here (it needs the video player); the grid draws a video tile.
         // While the file is open, learn its length for the badge.
         TFileReader r(f);
         Mp4Info info;
@@ -420,9 +668,14 @@ void CThumbs::StartNextL()
             m.h = (u16)info.height;
             }
         CleanupStack::PopAndDestroy(&f);
-        Fail();
-        return;
+        // the picture comes from the phone's Thumbnail Manager; without it, a film tile
+        if (!TnmRequest(path, ETrue, job)) Fail(job);
+        return ETrue;
         }
+    aSlot.iJob = job;
+    aSlot.iStartUs = startUs;
+    aSlot.iOrient = 1;
+    aSlot.iFromPreview = EFalse;
     // the head of the file: EXIF, its preview, the SOF size
     HBufC8* head = HBufC8::NewLC(KHeadBytes);
     TPtr8 hp = head->Des();
@@ -433,7 +686,7 @@ void CThumbs::StartNextL()
     TInt r = parseJpeg(hp.Ptr(), hp.Length(), ji, &need);
     if (r != kJpegNotJpeg)
         {
-        iOrient = ji.orientation;
+        aSlot.iOrient = ji.orientation;
         if (ji.width > 0)
             {
             TBool swap = orientSwapsAxes(ji.orientation);
@@ -442,27 +695,41 @@ void CThumbs::StartNextL()
             }
         if (ji.thumbOffset && ji.thumbLength > 100 && ji.thumbLength < 200000)
             {
-            iData = HBufC8::NewL(ji.thumbLength);
-            TPtr8 dp = iData->Des();
+            aSlot.iData = HBufC8::NewL(ji.thumbLength);
+            TPtr8 dp = aSlot.iData->Des();
             if (f.Read(ji.thumbOffset, dp, ji.thumbLength) == KErrNone && dp.Length() == (TInt)ji.thumbLength
                 && dp.Length() > 2 && dp[0] == 0xFF && dp[1] == 0xD8)
                 {
-                TRAP(err, iDec = CImageDecoder::DataNewL(iFs, *iData, CImageDecoder::EOptionAlwaysThread));
-                if (err == KErrNone) iFromPreview = ETrue;
+                // a 160x120 preview decodes in a few ms: no decoder thread, and naming the
+                // JPEG type skips the format sniffing that makes a decoder slow to open
+                TRAP(err, aSlot.iDec = CImageDecoder::DataNewL(iFs, *aSlot.iData, CImageDecoder::EOptionNone, KRgJpegType));
+                if (err != KErrNone || !aSlot.iDec)
+                    TRAP(err, aSlot.iDec = CImageDecoder::DataNewL(iFs, *aSlot.iData, CImageDecoder::EOptionNone));
+                if (err == KErrNone && aSlot.iDec) aSlot.iFromPreview = ETrue;
                 }
-            if (!iDec) { delete iData; iData = NULL; }
+            if (!aSlot.iDec) { delete aSlot.iData; aSlot.iData = NULL; }
             }
         }
     CleanupStack::PopAndDestroy(head);
     CleanupStack::PopAndDestroy(&f);
-    if (!iDec)
+    if (!aSlot.iDec)
         {
-        TRAP(err, iDec = CImageDecoder::FileNewL(iFs, path, CImageDecoder::EOptionAlwaysThread));
-        if (err != KErrNone || !iDec) { Fail(); return; }
+        // the whole file at a reduced size: its own thread, so the screen keeps moving
+        if (r != kJpegNotJpeg)
+            TRAP(err, aSlot.iDec = CImageDecoder::FileNewL(iFs, path, CImageDecoder::EOptionAlwaysThread, KRgJpegType));
+        if (!aSlot.iDec)
+            TRAP(err, aSlot.iDec = CImageDecoder::FileNewL(iFs, path, CImageDecoder::EOptionAlwaysThread));
+        if (err != KErrNone || !aSlot.iDec)
+            {
+            aSlot.iDec = NULL;
+            aSlot.iJob.iKey = 0;
+            if (!TnmRequest(path, EFalse, job)) Fail(job);     // a format ICL can't open
+            return ETrue;
+            }
         }
-    const TFrameInfo& fi = iDec->FrameInfo(0);
+    const TFrameInfo& fi = aSlot.iDec->FrameInfo(0);
     TSize full = fi.iOverallSizeInPixels;
-    if (!iFromPreview && full.iWidth > 0 && m.w == 0)
+    if (!aSlot.iFromPreview && full.iWidth > 0 && m.w == 0)
         {
         m.w = (u16)Min(65535, full.iWidth);
         m.h = (u16)Min(65535, full.iHeight);
@@ -473,79 +740,96 @@ void CThumbs::StartNextL()
     if (scalable)
         while (k < 3 && Min(full.iWidth, full.iHeight) >> (k + 1) >= kThumbSide) k++;
     TSize ds((full.iWidth + (1 << k) - 1) >> k, (full.iHeight + (1 << k) - 1) >> k);
-    if (!scalable && full.iWidth * full.iHeight > 4000000) { Fail(); return; }   // too big to decode whole
-    iBmp = NewBitmapL(ds);
-    if (UiNowUs() - iStartUs > 500000) UiLog(_L("thumbs: slow start %d ms"), (TInt)((UiNowUs() - iStartUs) / 1000));
-    iDec->Convert(&iStatus, *iBmp, 0);
-    SetActive();
+    if (!scalable && full.iWidth * full.iHeight > 4000000)
+        {
+        // too big to decode whole here
+        aSlot.Cleanup();
+        aSlot.iJob.iKey = 0;
+        if (!TnmRequest(path, EFalse, job)) Fail(job);
+        return ETrue;
+        }
+    aSlot.iBmp = NewBitmapL(ds);
+    if (UiNowUs() - startUs > 500000) UiLog(_L("thumbs: slow start %d ms"), (TInt)((UiNowUs() - startUs) / 1000));
+    aSlot.StartConvert();
+    return ETrue;
     }
 
-void CThumbs::FinishL()
+void CThumbs::StoreL(const TThumbJob& aJob, CFbsBitmap& aSrc)
     {
-    CFbsBitmap* src = iBmp;
-    CFbsBitmap* turned = OrientedCopyL(*iBmp, iOrient);
-    if (turned) src = turned;
-    CleanupStack::PushL(turned);
-    MakeThumb(*src, i565);
-    CleanupStack::PopAndDestroy(turned);
-    iCache.put(iJob.iKey, i565);
-    CFbsBitmap* nb = ThumbBitmapL(i565, iSide);
-    MemPut(iJob.iKey, nb);
+    MakeThumb(aSrc, i565);
+    iCache.put(aJob.iKey, i565);
+    if (!aJob.iBg)
+        {
+        CFbsBitmap* nb = ThumbBitmapL(i565, iSide);
+        MemPut(aJob.iKey, nb);
+        }
     if (++iSinceSave >= 40) Flush();
     }
 
-void CThumbs::RunL()
+void CThumbs::FinishL(CThumbSlot& aSlot)
     {
-    if (!iDec)
+    CFbsBitmap* src = aSlot.iBmp;
+    CFbsBitmap* turned = OrientedCopyL(*aSlot.iBmp, aSlot.iOrient);
+    if (turned) src = turned;
+    CleanupStack::PushL(turned);
+    StoreL(aSlot.iJob, *src);
+    CleanupStack::PopAndDestroy(turned);
+    }
+
+void CThumbs::SlotDone(CThumbSlot& aSlot, TInt aErr)
+    {
+    TThumbJob job = aSlot.iJob;
+    if (aErr == KErrNone)
         {
-        // a kick: start the next job
-        TInt64 t0 = UiNowUs();
-        StartNextL();
-        if (UiNowUs() - t0 > 300000) UiLog(_L("thumbs: start took %d ms"), (TInt)((UiNowUs() - t0) / 1000));
-        if (!iDec) Kick();
-        return;
+        TRAP(aErr, FinishL(aSlot));
         }
-    TInt err = iStatus.Int();
-    if (err == KErrUnderflow)
+    if (UiNowUs() - aSlot.iStartUs > KDecodeTimeoutUs) UiLog(_L("thumbs: slow decode"));
+    aSlot.Cleanup();
+    aSlot.iJob.iKey = 0;
+    if (aErr != KErrNone)
         {
-        // more data wanted: a file decoder can continue
-        iDec->ContinueConvert(&iStatus);
-        SetActive();
-        return;
+        UiLog(_L("thumbs: decode failed %d"), aErr);
+        Fail(job);
         }
-    if (err == KErrNone)
-        {
-        TRAP(err, FinishL());
-        }
-    if (err != KErrNone)
-        {
-        UiLog(_L("thumbs: decode failed %d"), err);
-        Fail();
-        }
-    else
-        {
-        u64 k = iJob.iKey;
-        Cleanup();
-        iJob.iKey = 0;
-        iObs.ThumbReady(k);
-        }
-    if (UiNowUs() - iStartUs > KDecodeTimeoutUs) UiLog(_L("thumbs: slow decode"));
+    else if (!job.iBg) iObs.ThumbReady(job.iKey);
     Kick();
     }
 
-TInt CThumbs::RunError(TInt aErr)
+// ------------------------------------------------------------------ Thumbnail Manager
+TBool CThumbs::TnmRequest(const TDesC& aPath, TBool aVideo, const TThumbJob& aJob)
     {
-    UiLog(_L("thumbs: error %d"), aErr);
-    if (iDec || iJob.iKey) Fail();
-    Kick();
-    return KErrNone;
+#ifdef RG_HAVE_TNM
+    if (!iTnm) return EFalse;
+    TRAPD(err, iTnm->RequestL(aPath, aVideo, aJob));
+    if (err != KErrNone) { UiLog(_L("thumbs: Thumbnail Manager request %d"), err); return EFalse; }
+    return ETrue;
+#else
+    (void)aPath; (void)aVideo; (void)aJob;
+    return EFalse;
+#endif
     }
 
-void CThumbs::DoCancel()
+void CThumbs::StoreAnyL(const TThumbJob& aJob, CFbsBitmap& aBmp)
     {
-    if (iDec) iDec->Cancel();
-    else
+    if (aBmp.DisplayMode() == EColor16MU || aBmp.DisplayMode() == EColor16MA) { StoreL(aJob, aBmp); return; }
+    CFbsBitmap* c = Copy16MUL(aBmp);
+    CleanupStack::PushL(c);
+    StoreL(aJob, *c);
+    CleanupStack::PopAndDestroy(c);
+    }
+
+void CThumbs::TnmDone(const TThumbJob& aJob, TInt aErr, CFbsBitmap* aBmp)
+    {
+    if (aErr == KErrNone && aBmp)
         {
-        // a pending kick completes at once; nothing to cancel
+        TRAP(aErr, StoreAnyL(aJob, *aBmp));
         }
+    else if (aErr == KErrNone) aErr = KErrNotFound;
+    if (aErr != KErrNone)
+        {
+        UiLog(_L("thumbs: Thumbnail Manager gave %d"), aErr);
+        Fail(aJob);
+        }
+    else if (!aJob.iBg) iObs.ThumbReady(aJob.iKey);
+    Kick();
     }
