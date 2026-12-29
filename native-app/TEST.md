@@ -10,9 +10,9 @@ If anything crashes or freezes, copy `E:\retrogallery_log.txt` off the phone and
 - [ ] Thumbnails fill in without the grid freezing while you scroll fast.
 - [ ] Second start: thumbnails appear at once (cache).
 - [ ] Fling scrolling glides and stops smoothly; the scrollbar drag works.
-- [ ] Videos show a picture from the video and their length (0.2.7). The log `E:\retrogallery_log.txt` says `thumbs: Thumbnail Manager 0`; anything else means the phone's thumbnail service didn't start and videos keep a film tile.
+- [ ] Videos show a picture from the video and their length (0.2.8). The log `E:\retrogallery_log.txt` says `thumbs: Thumbnail Manager 0`; anything else means the phone's thumbnail service didn't start and videos keep a film tile.
 - [ ] Videos in the Videos album and in the video player's list show the same pictures.
-- [ ] After clearing `E:\Data\RetroGallery\thumbs.*`, open the app, leave it on the grid for a minute, then scroll to the bottom: most pictures are already there (background fill, 0.2.7). The log ends with `thumbs: background pass done`.
+- [ ] After clearing `E:\Data\RetroGallery\thumbs.*`, open the app, leave it on the grid for a minute, then scroll to the bottom: most pictures are already there (background fill, 0.2.8). The log ends with `thumbs: background pass done`.
 - [ ] Scrolling stays smooth while the background fill runs.
 
 ## Albums, timeline, Recently Deleted
