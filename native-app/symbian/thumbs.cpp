@@ -9,15 +9,11 @@
 #include <bitdev.h>
 #include <bitstd.h>
 
-#ifdef RG_HAVE_TNM
 // The phone's Thumbnail Manager (Symbian^3 / Belle, thumbnailmanager.dll). It makes
 // pictures of videos with the phone's own decoders and keeps them in the system
 // thumbnail database that the stock Photos app fills too, so most come back at once.
-#include <thumbnailmanager.h>
-#include <thumbnailmanagerobserver.h>
-#include <thumbnaildata.h>
-#include <thumbnailobjectsource.h>
-#endif
+// Loaded at run time (see tnmapi.h): no SDK files needed, and no DLL is required to start.
+#include "tnmapi.h"
 
 using namespace gl;
 
@@ -80,18 +76,15 @@ const TInt KTnmMax = 2;                         // Thumbnail Manager requests in
 const TInt KQuietUs = 600000;                   // no background work this soon after a scroll
 
 
-#ifdef RG_HAVE_TNM
-class CTnmBridge : public CBase, public MThumbnailManagerObserver
+class CTnmBridge : public CBase, public rgtnm::MObserver
     {
 public:
+    // leaves when the phone has no Thumbnail Manager (S60 3rd Edition) or it won't start
     static CTnmBridge* NewL(CThumbs& aOwner)
         {
         CTnmBridge* self = new (ELeave) CTnmBridge(aOwner);
         CleanupStack::PushL(self);
-        self->iMgr = CThumbnailManager::NewL(*self);
-        self->iMgr->SetDisplayModeL(EColor16MU);
-        self->iMgr->SetQualityPreferenceL(CThumbnailManager::EOptimizeForPerformance);
-        self->iMgr->SetFlagsL(CThumbnailManager::ECropToAspectRatio);
+        self->ConstructL();
         CleanupStack::Pop(self);
         return self;
         }
@@ -99,6 +92,7 @@ public:
         {
         delete iMgr;          // cancels what is still pending
         iReqs.Close();
+        iLib.Close();         // after the manager: its code lives in the DLL
         }
     TInt Count() const { return iReqs.Count(); }
     TBool Has(u64 aKey) const
@@ -110,19 +104,19 @@ public:
         {
         for (TInt i = 0; i < iReqs.Count(); i++) if (iReqs[i].iJob.iKey == aKey) iReqs[i].iJob.iBg = EFalse;
         }
-    void RequestL(const TDesC& aPath, TBool aVideo, const TThumbJob& aJob)
+    void RequestL(const TDesC& aPath, const TThumbJob& aJob)
         {
-        iMgr->SetThumbnailSizeL(aVideo ? EVideoGridThumbnailSize : EImageGridThumbnailSize);
-        CThumbnailObjectSource* src = CThumbnailObjectSource::NewLC(aPath, KNullDesC);
+        rgtnm::CSource* src = iSourceNewL(aPath, KNullDesC);
+        CleanupStack::PushL(src);
         TReq r;
         r.iJob = aJob;
         r.iId = iMgr->GetThumbnailL(*src, NULL, CActive::EPriorityStandard);
         CleanupStack::PopAndDestroy(src);
         iReqs.AppendL(r);
         }
-    // MThumbnailManagerObserver
-    void ThumbnailPreviewReady(MThumbnailData& /*aThumbnail*/, TThumbnailRequestId /*aId*/) {}
-    void ThumbnailReady(TInt aError, MThumbnailData& aThumbnail, TThumbnailRequestId aId)
+    // rgtnm::MObserver
+    void ThumbnailPreviewReady(rgtnm::MData& /*aThumbnail*/, rgtnm::TRequestId /*aId*/) {}
+    void ThumbnailReady(TInt aError, rgtnm::MData& aThumbnail, rgtnm::TRequestId aId)
         {
         for (TInt i = 0; i < iReqs.Count(); i++)
             {
@@ -135,21 +129,27 @@ public:
         }
 private:
     CTnmBridge(CThumbs& aOwner) : iOwner(aOwner) {}
-    struct TReq { TThumbnailRequestId iId; TThumbJob iJob; };
+    void ConstructL()
+        {
+        _LIT(KTnmDll, "thumbnailmanager.dll");
+        User::LeaveIfError(iLib.Load(KTnmDll));
+        rgtnm::TManagerNewL mgrNewL = (rgtnm::TManagerNewL)iLib.Lookup(rgtnm::KOrdManagerNewL);
+        iSourceNewL = (rgtnm::TSourceNewL)iLib.Lookup(rgtnm::KOrdSourceNewL);
+        if (!mgrNewL || !iSourceNewL) User::Leave(KErrNotSupported);
+        iMgr = mgrNewL(*this);
+        if (!iMgr) User::Leave(KErrNotSupported);
+        iMgr->SetDisplayModeL(EColor16MU);
+        iMgr->SetQualityPreferenceL(rgtnm::CManager::EOptimizeForPerformance);
+        iMgr->SetFlagsL(rgtnm::CManager::ECropToAspectRatio);
+        iMgr->SetThumbnailSizeL(rgtnm::EGrid);     // the grid size for the file's type
+        }
+    struct TReq { rgtnm::TRequestId iId; TThumbJob iJob; };
     CThumbs& iOwner;
-    CThumbnailManager* iMgr;
+    RLibrary iLib;
+    rgtnm::TSourceNewL iSourceNewL;
+    rgtnm::CManager* iMgr;
     RArray<TReq> iReqs;
     };
-#else
-// built without the Belle SDK's Thumbnail Manager files: videos keep a film tile
-class CTnmBridge : public CBase
-    {
-public:
-    TInt Count() const { return 0; }
-    TBool Has(u64) const { return EFalse; }
-    void SetForeground(u64) {}
-    };
-#endif
 
 // a 32-bit copy of a bitmap in another display mode (MakeThumb reads 32-bit pixels)
 static CFbsBitmap* Copy16MUL(CFbsBitmap& aSrc)
@@ -626,10 +626,8 @@ TBool CThumbs::StartNextL(CThumbSlot& aSlot)
     if (!iTnmTried)
         {
         iTnmTried = ETrue;
-#ifdef RG_HAVE_TNM
         TRAPD(err, iTnm = CTnmBridge::NewL(*this));
         UiLog(_L("thumbs: Thumbnail Manager %d"), err);
-#endif
         }
     TThumbJob job;
     job.iKey = 0;
@@ -798,15 +796,11 @@ void CThumbs::SlotDone(CThumbSlot& aSlot, TInt aErr)
 // ------------------------------------------------------------------ Thumbnail Manager
 TBool CThumbs::TnmRequest(const TDesC& aPath, TBool aVideo, const TThumbJob& aJob)
     {
-#ifdef RG_HAVE_TNM
+    (void)aVideo;            // EGrid: the manager picks the grid size for the file's type
     if (!iTnm) return EFalse;
-    TRAPD(err, iTnm->RequestL(aPath, aVideo, aJob));
+    TRAPD(err, iTnm->RequestL(aPath, aJob));
     if (err != KErrNone) { UiLog(_L("thumbs: Thumbnail Manager request %d"), err); return EFalse; }
     return ETrue;
-#else
-    (void)aPath; (void)aVideo; (void)aJob;
-    return EFalse;
-#endif
     }
 
 void CThumbs::StoreAnyL(const TThumbJob& aJob, CFbsBitmap& aBmp)

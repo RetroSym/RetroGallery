@@ -8,7 +8,8 @@
 // dropped from the queue. Two decodes run side by side, and when nothing on screen is
 // waiting the rest of the library is made in the background, so later scrolling is instant.
 // Videos (and pictures ICL can't read) go to the phone's own Thumbnail Manager, the
-// service the stock Photos app uses, when the build has it (RG_HAVE_TNM).
+// service the stock Photos app uses, loaded at run time (tnmapi.h). Without it (S60 3rd
+// Edition phones) videos keep a film tile.
 #ifndef RG_THUMBS_H
 #define RG_THUMBS_H
 #include <e32base.h>

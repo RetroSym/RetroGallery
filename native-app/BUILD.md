@@ -10,11 +10,7 @@ Paths can be overridden with SDK, TOOLS, PY and ENS in the environment.
 
    It should end with `ALL PASS`.
 
-2. Build and pack. Video thumbnails use the phone's Thumbnail Manager, whose headers and
-   `thumbnailmanager.dso` come from the Belle SDK (`BELLE`, default
-   `symbian-s60v3-toolchain/belle_sdk/epoc32`, as for belle-gles2-ui). They are copied into the
-   build folder and the 3.2 SDK's lib folder under their own names. Without them, or with
-   `NOTNM=1`, the app builds as before and videos keep a film tile.
+2. Build and pack:
 
        sh native-app/build.sh
 
